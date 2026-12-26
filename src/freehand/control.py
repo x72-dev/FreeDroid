@@ -55,8 +55,14 @@ def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] |
         line = description or next((ln.strip() for ln in str(args.get("command") or "").splitlines() if ln.strip()), "")
         if description:
             label = {"label": description}
-        return ({"kind": "command", "text": line[:160], **label} if event.get("name") == "bash"
-                else {"kind": "tool", "text": str(event.get("name") or ""), **label})
+        tname = str(event.get("name") or "")
+        if tname == "bash":
+            return {"kind": "command", "text": line[:160], **label}
+        if tname == "web_search":
+            return {"kind": "tool", "text": f"Searching web: {str(args.get('query') or '')[:120]}", **label}
+        if tname == "web_fetch":
+            return {"kind": "tool", "text": f"Reading {str(args.get('url') or '')[:120]}", **label}
+        return {"kind": "tool", "text": tname, **label}
     if kind == "retry":
         return {"kind": "retrying", **label}
     if kind == "compaction_start":

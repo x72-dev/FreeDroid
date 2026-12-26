@@ -887,6 +887,8 @@ function addTool(name, args) {
   const cmd = el("span", description ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
+  else if (name === "web_search") cmd.textContent = `Web search · ${String(args.query ?? "")}`;
+  else if (name === "web_fetch") cmd.textContent = `Web fetch · ${String(args.url ?? "")}`;
   else cmd.textContent = `${name} ${JSON.stringify(args)}`;
   const status = el("span", "status", "running");
   summary.append(cmd, status);
@@ -3043,7 +3045,22 @@ function appendSessions(box, group) {
   }
 }
 
-function drawSessions() {
+function drawSessions(force = false) {
+  const q = view.filter.trim().toLowerCase();
+  if (!force && !q && view.overview) {
+    const sig = JSON.stringify({
+      s: view.session,
+      c: view.cwd,
+      p: view.overview.pinned,
+      n: view.overview.no_project,
+      g: view.overview.projects,
+      t: view.overview.projects_total,
+    });
+    if (drawSessions._lastSig === sig) return;
+    drawSessions._lastSig = sig;
+  } else {
+    drawSessions._lastSig = "";
+  }
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
   const focused = root.contains(active) ? active.closest?.(".row") : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;

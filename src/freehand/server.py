@@ -314,8 +314,24 @@ class Hub:
                 d = session.sessions_dir() / sid
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
+                self._evict_idle_controllers()
                 self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd))
-            return self.controllers[sid]
+            ctrl = self.controllers[sid]
+            ctrl._last_used = time.monotonic()
+            return ctrl
+
+    def _evict_idle_controllers(self, max_idle: int = 8) -> None:
+        """Keep mobile RAM bounded when users open many chats without ever touching busy/live sessions."""
+        idle = [
+            (getattr(c, "_last_used", 0.0), k)
+            for k, c in self.controllers.items()
+            if not c.busy and not c.listeners and not c.elsewhere
+        ]
+        if len(idle) < max_idle:
+            return
+        idle.sort()
+        for _, k in idle[: len(idle) - max_idle + 1]:
+            self.controllers.pop(k, None)
 
     def listed_sessions(self) -> list[dict[str, Any]]:
         found = session.all_sessions()

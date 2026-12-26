@@ -321,6 +321,40 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
             "additionalProperties": False,
         },
     },
+    {
+        "type": "function",
+        "name": "web_search",
+        "description": (
+            "Search the public internet for up-to-date information, documentation, news, packages, or research topics. "
+            "Returns ranked results with titles, URLs, and snippets. Follow up with web_fetch to read full pages."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query string"},
+                "max_results": {"type": "integer", "description": "Number of results to return (1-15, default 8)"},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "type": "function",
+        "name": "web_fetch",
+        "description": (
+            "Fetch a public http(s) web page, documentation article, or JSON/text URL and return clean readable text. "
+            "Use this to read pages returned by web_search or any public URL."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Public http:// or https:// URL to read"},
+                "max_chars": {"type": "integer", "description": "Maximum characters to return (default 18000, max 40000)"},
+            },
+            "required": ["url"],
+            "additionalProperties": False,
+        },
+    },
     ]
 
 
@@ -369,7 +403,7 @@ def image_part(data: bytes) -> dict[str, Any] | None:
             "detail": "auto"}
 
 
-REQUIRED_ARGS = {"bash": ("command",)}
+REQUIRED_ARGS = {"bash": ("command",), "web_search": ("query",), "web_fetch": ("url",)}
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
@@ -1879,6 +1913,12 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif name == "web_search":
+                            from freehand.runtime import web_research
+                            result = web_research.web_search(args["query"], args.get("max_results", 8))
+                        elif name == "web_fetch":
+                            from freehand.runtime import web_research
+                            result = web_research.web_fetch(args["url"], args.get("max_chars", 18000))
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:

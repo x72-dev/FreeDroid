@@ -11,6 +11,7 @@ import os
 import platform
 import re
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -630,33 +631,67 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
-def info(d: Path) -> dict[str, Any]:
+_INFO_CACHE: dict[str, tuple[tuple[int, int, int, int], dict[str, Any]]] = {}
+_INFO_CACHE_LOCK = threading.Lock()
+_INFO_CACHE_MAX = 2000
+
+
+def _mtime_ns(path: Path) -> int:
     try:
-        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+        return path.stat().st_mtime_ns
+    except OSError:
+        return -1
+
+
+def info(d: Path) -> dict[str, Any]:
+    s_path = d / "session.json"
+    s_ns = _mtime_ns(s_path)
+    if s_ns < 0:
+        return {}
+    m_path = d / ".state" / "meta.json"
+    msg_path = d / "messages.json"
+    tr_path = d / "transcript.json"
+    sig = (s_ns, _mtime_ns(m_path), _mtime_ns(msg_path), _mtime_ns(tr_path))
+    key = str(d)
+    with _INFO_CACHE_LOCK:
+        hit = _INFO_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            cached = dict(hit[1])
+            cached["meta"] = dict(cached.get("meta") or {})
+            return cached
+
+    try:
+        data = json.loads(s_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError, OSError):
         return {}
     if not isinstance(data, dict):
         return {}
     try:
-        meta = json.loads((d / ".state" / "meta.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+        meta = json.loads(m_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError, OSError):
         meta = {}
     if not isinstance(meta, dict):
         meta = {}
     data["turns"] = meta.get("turn", 0)
-    data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
+    data["updated"] = (sig[1] / 1e9) if (meta and sig[1] >= 0) else (sig[0] / 1e9)
     # when the person last sent a message: what lists are ordered by, so a session does not move while it works
     try:
-        records = json.loads((d / "messages.json").read_text(encoding="utf-8"))
+        records = json.loads(msg_path.read_text(encoding="utf-8"))
         data["asked"] = float(records[-1]["time"]) if records else 0.0
         data["has_messages"] = bool(records)
-    except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
+    except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError, OSError):
         data["asked"], data["has_messages"] = 0.0, False
     data["asked"] = data["asked"] or data["updated"]
     data["title"] = data.get("title") or first_user_text(d)
     data["path"] = d
     data["meta"] = meta
-    return data
+    with _INFO_CACHE_LOCK:
+        if len(_INFO_CACHE) >= _INFO_CACHE_MAX:
+            _INFO_CACHE.clear()
+        _INFO_CACHE[key] = (sig, data)
+    out = dict(data)
+    out["meta"] = dict(meta)
+    return out
 
 
 def _transcript_items(d: Path) -> list[dict[str, Any]]:
