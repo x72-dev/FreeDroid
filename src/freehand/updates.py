@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -12,11 +13,11 @@ from typing import Any
 from freehand import __version__
 from freehand.runtime import auth
 
-GITHUB_OWNER = "ygunasekhar72-ops"
+GITHUB_OWNER = "x72-dev"
 GITHUB_REPO = "FreeDroid"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
-CACHE_TTL_S = 24 * 60 * 60  # 24 hours
+CACHE_TTL_S = 2 * 60 * 60  # 2 hours
 REQUEST_TIMEOUT_S = 6.0
 
 
@@ -129,7 +130,12 @@ def check_for_updates(force: bool = False, current_version: str | None = None) -
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as resp:
+        try:
+            import certifi
+            ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            ctx = ssl.create_default_context()
+        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8", "replace"))
         if not isinstance(data, dict):
             raise ValueError("unexpected GitHub release payload")

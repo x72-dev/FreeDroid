@@ -93,7 +93,8 @@
     restartService: () => invokeAsync("restartService"),
     checkUpdates: async (force = true) => {
       try {
-        const res = await fetch(`/api/updates/check${force ? "?force=1" : ""}`, { credentials: "same-origin" });
+        const headers = typeof window.freehandAuthHeaders === "function" ? { ...window.freehandAuthHeaders() } : {};
+        const res = await fetch(`/api/updates/check${force ? "?force=1" : ""}`, { credentials: "same-origin", headers });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return await res.json();
       } catch {
