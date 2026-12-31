@@ -28,12 +28,12 @@ def test_check_for_updates_caches_24h_and_supports_force(tmp_path, monkeypatch):
     monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
     payload = {
         "tag_name": "v0.2.12",
-        "html_url": "https://github.com/ygunasekhar72-ops/FreeDroid/releases/tag/v0.2.12",
+        "html_url": "https://github.com/x72-dev/FreeDroid/releases/tag/v0.2.12",
         "body": "Bug fixes and improvements.",
         "assets": [
             {
                 "name": "FreeDroid-v0.2.12-release.apk",
-                "browser_download_url": "https://github.com/ygunasekhar72-ops/FreeDroid/releases/download/v0.2.12/FreeDroid-v0.2.12-release.apk",
+                "browser_download_url": "https://github.com/x72-dev/FreeDroid/releases/download/v0.2.12/FreeDroid-v0.2.12-release.apk",
             }
         ],
     }

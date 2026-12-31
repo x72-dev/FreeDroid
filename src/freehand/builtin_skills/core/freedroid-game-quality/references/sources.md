@@ -44,4 +44,4 @@ Reviewed for this pack on 2026-12-13. Links are upstream documentation or resear
 - Playwright emulation — https://playwright.dev/docs/emulation — device layout/input emulation; not hardware proof.
 - Playwright screenshots — https://playwright.dev/docs/screenshots — capture tools when executable available.
 
-FreeDroid repository https://github.com/ygunasekhar72-ops/FreeDroid could not be opened directly during this research. The existing local skill pack was inspected and its instruction-only format retained. Exact discovery/import path, device tooling and native package compatibility are not verified. No FreeDroid source/runtime changes are required by this pack.
+FreeDroid repository https://github.com/x72-dev/FreeDroid could not be opened directly during this research. The existing local skill pack was inspected and its instruction-only format retained. Exact discovery/import path, device tooling and native package compatibility are not verified. No FreeDroid source/runtime changes are required by this pack.
