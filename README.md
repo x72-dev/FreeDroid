@@ -2,7 +2,7 @@
 
 <br />
 
-<img src="src/freehand/web/favicon.svg" alt="FreeDroid — On-Device AI Coding Agent and Linux Workbench for Android" width="150" height="150" />
+<img src="src/freedroid/web/favicon.svg" alt="FreeDroid — On-Device AI Coding Agent and Linux Workbench for Android" width="150" height="150" />
 
 <h1>FreeDroid — On-Device AI Coding Agent for Android</h1>
 
@@ -74,11 +74,6 @@
   </tr>
 </table>
 
----
-
-> [!NOTE]
-> **FreeDroid** is an independent, Android-only mobile port built on the open-source [Microsoft FreeHand](https://github.com/microsoft/FreeHand) engine (MIT License). It is not affiliated with, sponsored by, or endorsed by Microsoft Corporation.
-
 ## Features
 
 | Capability | Details |
@@ -87,7 +82,7 @@
 | **Zero-Key-Exposure Vault** | API keys and OAuth tokens are encrypted at rest with **AES-256-GCM** in Android Keystore—never written as plaintext `auth.json` and completely unreachable from `bash`. |
 | **Multi-Provider Model Support** | Connect **ChatGPT / OpenAI** (with live WebSocket `response.steer`), **Anthropic Claude**, **Google Gemini / Vertex**, **GitHub Copilot**, **Azure / Bedrock**, or local OpenAI-compatible gateways, with a unified model picker and live mid-chat switching. |
 | **Multimodal & Archive Inputs** | Attach images, `.zip`/binary files (with safe automatic extraction), and `.mp4`/`.mov`/`.webm` videos (on-device keyframe extraction + audio transcription and offline acoustic timeline). |
-| **Mobile-First Workbench** | Faithful FreeHand agent harness with plain-English `bash` progress, editable `transcript.json`, live token/cost/time meter, and a Termux-style Terminal Extra-Keys bar (`ESC`, `TAB`, sticky `CTRL`, arrows, pipes, `PASTE`). |
+| **Mobile-First Workbench** | Faithful FreeDroid agent harness with plain-English `bash` progress, editable `transcript.json`, live token/cost/time meter, and a Termux-style Terminal Extra-Keys bar (`ESC`, `TAB`, sticky `CTRL`, arrows, pipes, `PASTE`). |
 | **True Background Execution** | Start a coding task and switch freely to any other app—the Foreground Service + smart `WakeLock` keeps your agent running uninterrupted and notifies you when it finishes. |
 | **Android-Native MCP & Extensions** | Built-in in-process JSON-RPC 2.0 MCP transport, HTTP/stdio MCP servers, optional 1-click extensions, on-device XPBD cloth physics (`nedo`), built-in 3D/game production skills, and Play Protect–clean Android folder access via Storage Access Framework (SAF). |
 
@@ -104,7 +99,7 @@ flowchart LR
 ```
 
 1. **Hardware-Backed Vault (`KeystoreVault.kt` + `mobile_vault.py`):** Keys stay encrypted inside Android Keystore with Android cloud backup disabled.
-2. **Scrubbed Execution Environment (`ProotSandboxManager.kt` + `mobile_sandbox.py`):** Every `bash` command, hook, MCP stdio server, and PTY strips `*KEY*`, `*SECRET*`, `*TOKEN*`, and `FREEHAND_MOBILE_VAULT_*` before launch.
+2. **Scrubbed Execution Environment (`ProotSandboxManager.kt` + `mobile_sandbox.py`):** Every `bash` command, hook, MCP stdio server, and PTY strips `*KEY*`, `*SECRET*`, `*TOKEN*`, and `FREEDROID_MOBILE_VAULT_*` before launch.
 3. **Hard Path Guards & Output Redaction:** App-private paths (`/data/data/`, `auth.json`, `/proc/*/environ`) are blocked, and any known secret pattern printed by a command is scrubbed to `[REDACTED_SECRET]` before reaching the model context or session log.
 
 Read the full threat model in **[SECURITY.md](SECURITY.md)**.
@@ -147,8 +142,6 @@ cd android
 
 </details>
 
-## License & Attribution
+## License
 
-- **FreeDroid:** `Copyright (c) 2026 FreeDroid Contributors` — licensed under the **[MIT License](LICENSE)**.
-- **Upstream Microsoft FreeHand (`src/freehand/`):** Remains under the **MIT License** (`Copyright (c) Microsoft Corporation`). See [LICENSE](LICENSE).
-- **Third-Party Notices (PRoot GPL-2.0, Alpine Linux, Chaquopy, etc.):** See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). All license notices are also bundled inside the APK under `assets/licenses/`.
+Licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 FreeDroid Contributors`). Third-party and upstream open-source notices are included in **[LICENSE](LICENSE)** and **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** (and bundled inside the APK under `assets/licenses/`).

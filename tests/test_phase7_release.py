@@ -11,16 +11,16 @@ from pathlib import Path
 
 import pytest
 
-import freehand
-from freehand import mobile_entry, toolpacks
-from freehand.integrations import nedo_bridge
+import freedroid
+from freedroid import mobile_entry, toolpacks
+from freedroid.integrations import nedo_bridge
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def test_v023_version_consistency():
-    assert freehand.__version__ == "0.3.2"
+    assert freedroid.__version__ == "0.3.2"
 
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'version = "0.3.2"' in pyproject
@@ -31,7 +31,7 @@ def test_v023_version_consistency():
 
 
 def test_craft_anything_and_rea_completely_removed():
-    assert not (REPO_ROOT / "src" / "freehand" / "integrations" / "re_pack.py").exists()
+    assert not (REPO_ROOT / "src" / "freedroid" / "integrations" / "re_pack.py").exists()
     assert "re_pack_enabled" not in toolpacks.FEATURE_FLAGS
     assert "re_deep_mode" not in toolpacks.FEATURE_FLAGS
     assert "craft-anything" not in toolpacks.PACK_CATALOG
@@ -80,8 +80,8 @@ def test_one_click_activate_all_install_and_storage_offload(tmp_path: Path, monk
     ws = tmp_path / "ws"
     home.mkdir()
     ws.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="v023-vault-tok")
@@ -147,8 +147,8 @@ def test_one_click_activate_all_install_and_storage_offload(tmp_path: Path, monk
 
 
 def test_v023_ui_contracts_shortcuts_removed_and_unified_extensions():
-    app_js = (REPO_ROOT / "src" / "freehand" / "web" / "app.js").read_text(encoding="utf-8")
-    wb_js = (REPO_ROOT / "src" / "freehand" / "web" / "workbench.js").read_text(encoding="utf-8")
+    app_js = (REPO_ROOT / "src" / "freedroid" / "web" / "app.js").read_text(encoding="utf-8")
+    wb_js = (REPO_ROOT / "src" / "freedroid" / "web" / "workbench.js").read_text(encoding="utf-8")
     assert '["shortcuts", "Shortcuts"]' not in app_js
     assert '["shortcuts", "Shortcuts"' not in wb_js
     assert "craft-anything" not in app_js
@@ -180,7 +180,7 @@ def test_live_async_install_job_progress_and_logs(tmp_path: Path):
 
 
 def test_no_hardcoded_secrets_or_tokens_in_source():
-    src_root = REPO_ROOT / "src" / "freehand"
+    src_root = REPO_ROOT / "src" / "freedroid"
     secret_patterns = [
         re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
         re.compile(r"ghp_[A-Za-z0-9]{20,}"),

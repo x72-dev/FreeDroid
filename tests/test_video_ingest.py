@@ -15,8 +15,8 @@ from unittest import mock
 
 import pytest
 
-from freehand import server
-from freehand.runtime import video_ingest
+from freedroid import server
+from freedroid.runtime import video_ingest
 
 
 def _write_test_wav(path: Path, sample_rate: int = 16000) -> None:
@@ -107,7 +107,7 @@ def test_ingest_video_with_mocked_android_backend_and_transcript(tmp_path: Path)
 
 
 def test_live_http_video_upload_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "fh_home"))
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path / "fh_home"))
     work = tmp_path / "workspace"
     work.mkdir()
     httpd, hub = server.make_server(work, port=0)
@@ -161,7 +161,7 @@ def test_live_http_video_upload_endpoint(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def test_kotlin_video_ingest_helper_present_and_zero_bloat() -> None:
-    kt = Path("android/app/src/main/java/com/freehand/mobile/VideoIngestHelper.kt").read_text(encoding="utf-8")
+    kt = Path("android/app/src/main/java/com/freedroid/mobile/VideoIngestHelper.kt").read_text(encoding="utf-8")
     assert "@JvmStatic" in kt
     assert "fun extractVideo(" in kt
     assert "MediaMetadataRetriever" in kt

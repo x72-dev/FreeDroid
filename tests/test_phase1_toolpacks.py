@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from freehand import mobile_entry, toolpacks
+from freedroid import mobile_entry, toolpacks
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -163,7 +163,7 @@ def test_http_api_toolpacks_endpoints_and_zero_key_exposure(tmp_path: Path, monk
     # Inject a fake secret env var to verify Zero-Key-Exposure in toolpacks API
     secret_sentinel = "sk-phase1-super-secret-do-not-leak-99999"
     monkeypatch.setenv("OPENAI_API_KEY", secret_sentinel)
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="phase1-vault-tok")

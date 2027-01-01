@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "freehand-mobile"
-version = "0.3.2"
-description = "Android-first, local-only, zero-key-exposure mobile port of Microsoft FreeHand."
+name = "freedroid"
+version = "0.3.3"
+description = "Android-first, local-only, zero-key-exposure AI coding workbench."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
@@ -13,7 +13,7 @@ requires-python = ">=3.10"
 dependencies = ["prompt_toolkit>=3.0.43", "rich>=13.7", "anthropic>=1.13,<2"]
 
 [project.scripts]
-freehand-mobile = "freehand.cli:main"
+freedroid = "freedroid.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -22,7 +22,7 @@ dev = ["pytest>=8"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-freehand = ["prompt.md", "model-icons.json", "model-icons.LICENSE", "model-metadata.json", "runtime/*.sh", "web/*", "builtin_skills/**/*.md"]
+freedroid = ["prompt.md", "model-icons.json", "model-icons.LICENSE", "model-metadata.json", "runtime/*.sh", "web/*", "builtin_skills/**/*.md"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]

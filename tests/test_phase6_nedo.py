@@ -10,16 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from freehand import mcp, mobile_entry, toolpacks
-from freehand.integrations import nedo_bridge
-from freehand.tools import nedo_solver
+from freedroid import mcp, mobile_entry, toolpacks
+from freedroid.integrations import nedo_bridge
+from freedroid.tools import nedo_solver
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def test_nedo_disabled_by_default_zero_mcp_impact(tmp_path: Path, monkeypatch):
     tp_root = tmp_path / "toolpacks"
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(tp_root))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(tp_root))
     assert "nedo" not in mcp.servers({})
     st = nedo_bridge.nedo_status(tp_root)
     assert st["enabled"] is False
@@ -86,11 +86,11 @@ def test_remote_worker_url_validation_blocks_ssrf(tmp_path: Path):
 
 def test_live_stdio_nedo_mcp_server_and_user_override(tmp_path: Path, monkeypatch):
     tp_root = tmp_path / "toolpacks"
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(tp_root))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(tp_root))
     monkeypatch.setenv("OPENAI_API_KEY", "sk-phase6-secret-never-leak-9876543210")
-    monkeypatch.setenv("FREEHAND_MOBILE_VAULT_TOKEN", "vault-tok-phase6")
-    monkeypatch.delenv("FREEHAND_PROOT_BIN", raising=False)
-    monkeypatch.delenv("FREEHAND_PROOT_ROOTFS", raising=False)
+    monkeypatch.setenv("FREEDROID_MOBILE_VAULT_TOKEN", "vault-tok-phase6")
+    monkeypatch.delenv("FREEDROID_PROOT_BIN", raising=False)
+    monkeypatch.delenv("FREEDROID_PROOT_ROOTFS", raising=False)
 
     mgr = toolpacks.ToolPackManager(tp_root)
     mgr.set_flag("nedo_remote_gpu", True)
@@ -137,8 +137,8 @@ def test_http_api_nedo_status_and_worker_endpoints(tmp_path: Path, monkeypatch):
     ws = tmp_path / "ws"
     home.mkdir()
     ws.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="phase6-vault-tok")

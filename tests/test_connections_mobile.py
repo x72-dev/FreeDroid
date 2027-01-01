@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 from pathlib import Path
-from freehand import connections, session
-from freehand.runtime import auth
+from freedroid import connections, session
+from freedroid.runtime import auth
 
 
 def test_delete_active_and_last_connection_clears_chatgpt_login(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_URL", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_TOKEN", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_ANDROID", raising=False)
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_URL", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_TOKEN", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_ANDROID", raising=False)
 
     # Seed a ChatGPT OAuth login in auth.Store()
     store = auth.Store()
@@ -66,7 +66,7 @@ def test_delete_active_and_last_connection_clears_chatgpt_login(tmp_path: Path, 
 
 def test_background_execution_and_serif_logo_contracts():
     import json
-    from freehand import mobile_entry
+    from freedroid import mobile_entry
 
     status = json.loads(mobile_entry.get_busy_status())
     assert set(status) >= {"busy", "active_count", "title"}
@@ -77,22 +77,22 @@ def test_background_execution_and_serif_logo_contracts():
     assert "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" in manifest
     assert 'android:launchMode="singleTop"' in manifest
 
-    service_kt = Path("android/app/src/main/java/com/freehand/mobile/FreehandService.kt").read_text(encoding="utf-8")
+    service_kt = Path("android/app/src/main/java/com/freedroid/mobile/FreeDroidService.kt").read_text(encoding="utf-8")
     assert "PARTIAL_WAKE_LOCK" in service_kt
     assert "get_busy_status" in service_kt
     assert "postTaskCompleteNotification" in service_kt
 
     for svg_name in ("logo-on-dark.svg", "logo-on-light.svg", "splash.svg"):
-        svg = Path(f"src/freehand/web/{svg_name}").read_text(encoding="utf-8")
+        svg = Path(f"src/freedroid/web/{svg_name}").read_text(encoding="utf-8")
         assert "<text" not in svg, f"{svg_name} should use vector paths, not system fallback <text>"
         assert '<g class="word"' in svg
 
 
 def test_native_android_direct_downloads_contract():
-    ma = Path("android/app/src/main/java/com/freehand/mobile/MainActivity.kt").read_text(encoding="utf-8")
-    mb = Path("android/app/src/main/java/com/freehand/mobile/MobileBridge.kt").read_text(encoding="utf-8")
-    jsb = Path("src/freehand/web/mobile-bridge.js").read_text(encoding="utf-8")
-    app_js = Path("src/freehand/web/app.js").read_text(encoding="utf-8")
+    ma = Path("android/app/src/main/java/com/freedroid/mobile/MainActivity.kt").read_text(encoding="utf-8")
+    mb = Path("android/app/src/main/java/com/freedroid/mobile/MobileBridge.kt").read_text(encoding="utf-8")
+    jsb = Path("src/freedroid/web/mobile-bridge.js").read_text(encoding="utf-8")
+    app_js = Path("src/freedroid/web/app.js").read_text(encoding="utf-8")
 
     assert "MediaStore.Downloads.EXTERNAL_CONTENT_URI" in ma
     assert "fun downloadDirectlyToDownloads(" in ma
@@ -100,8 +100,8 @@ def test_native_android_direct_downloads_contract():
     assert "fun downloadUrl(" in mb
     assert "fun downloadBase64(" in mb
     assert "downloadUrl:" in jsb and "downloadBlob:" in jsb
-    assert "window.freehandMobile?.downloadUrl" in app_js
-    assert "window.freehandMobile?.downloadBlob" in app_js
+    assert "window.freedroidMobile?.downloadUrl" in app_js
+    assert "window.freedroidMobile?.downloadBlob" in app_js
 
 
 def test_v014_mobile_polish_contracts(tmp_path, monkeypatch):
@@ -111,18 +111,18 @@ def test_v014_mobile_polish_contracts(tmp_path, monkeypatch):
     from pathlib import Path as _P
 
     repo = _P(__file__).resolve().parents[1]
-    srv_src = (repo / "src/freehand/server.py").read_text(encoding="utf-8")
-    app_src = (repo / "src/freehand/web/app.js").read_text(encoding="utf-8")
-    bridge_js = (repo / "src/freehand/web/mobile-bridge.js").read_text(encoding="utf-8")
-    ui_js = (repo / "src/freehand/web/mobile-ui.js").read_text(encoding="utf-8")
-    bridge_kt = (repo / "android/app/src/main/java/com/freehand/mobile/MobileBridge.kt").read_text(encoding="utf-8")
-    main_kt = (repo / "android/app/src/main/java/com/freehand/mobile/MainActivity.kt").read_text(encoding="utf-8")
+    srv_src = (repo / "src/freedroid/server.py").read_text(encoding="utf-8")
+    app_src = (repo / "src/freedroid/web/app.js").read_text(encoding="utf-8")
+    bridge_js = (repo / "src/freedroid/web/mobile-bridge.js").read_text(encoding="utf-8")
+    ui_js = (repo / "src/freedroid/web/mobile-ui.js").read_text(encoding="utf-8")
+    bridge_kt = (repo / "android/app/src/main/java/com/freedroid/mobile/MobileBridge.kt").read_text(encoding="utf-8")
+    main_kt = (repo / "android/app/src/main/java/com/freedroid/mobile/MainActivity.kt").read_text(encoding="utf-8")
     manifest = (repo / "android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
 
     # 1. Open in browser returns live preview URL on Android instead of running xdg-open
-    assert 'if os.environ.get("FREEHAND_MOBILE_ANDROID") == "1" and action == "browser":' in srv_src
+    assert 'if os.environ.get("FREEDROID_MOBILE_ANDROID") == "1" and action == "browser":' in srv_src
     assert 'return {"ok": True, "url": url}' in srv_src
-    assert "window.freehandMobile.openExternal(res.url)" in app_src
+    assert "window.freedroidMobile.openExternal(res.url)" in app_src
     assert "fun openExternal(url: String)" in bridge_kt
     assert "fun openExternalUrl(rawUrl: String)" in main_kt
 
@@ -145,12 +145,12 @@ def test_v014_mobile_polish_contracts(tmp_path, monkeypatch):
 def test_custom_endpoint_after_deleting_last_connection(tmp_path, monkeypatch):
     """Regression: deleting the last connection sets active_connection=None; adding a Custom
     endpoint (cid=None, default=False) must NOT hit None==None and fail with model-required."""
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_URL", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_TOKEN", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_ANDROID", raising=False)
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_URL", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_TOKEN", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_ANDROID", raising=False)
 
-    from freehand import connections, session
+    from freedroid import connections, session
 
     v0 = connections.overview()
     cid0 = v0["items"][0]["id"]

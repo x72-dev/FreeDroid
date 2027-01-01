@@ -17,8 +17,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from freehand import mcp, mobile_entry, toolpacks
-from freehand.tools import nedo_solver
+from freedroid import mcp, mobile_entry, toolpacks
+from freedroid.tools import nedo_solver
 from test_all_features import _MockVaultServer
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -32,12 +32,12 @@ def main() -> int:
         home.mkdir()
         ws.mkdir()
         tp_root = home / "toolpacks"
-        os.environ["FREEHAND_HOME"] = str(home)
-        os.environ["FREEHAND_TOOLPACKS_DIR"] = str(tp_root)
+        os.environ["FREEDROID_HOME"] = str(home)
+        os.environ["FREEDROID_TOOLPACKS_DIR"] = str(tp_root)
         os.environ["OPENAI_API_KEY"] = "sk-stress-phase6-never-leak-1234567890"
-        os.environ["FREEHAND_MOBILE_VAULT_TOKEN"] = "vault-stress-phase6-token"
-        os.environ.pop("FREEHAND_PROOT_BIN", None)
-        os.environ.pop("FREEHAND_PROOT_ROOTFS", None)
+        os.environ["FREEDROID_MOBILE_VAULT_TOKEN"] = "vault-stress-phase6-token"
+        os.environ.pop("FREEDROID_PROOT_BIN", None)
+        os.environ.pop("FREEDROID_PROOT_ROOTFS", None)
 
         # ---- 1. 80 parallel on-device XPBD simulations across 16 threads ----
         presets = ("cloth", "flag", "cape")

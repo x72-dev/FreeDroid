@@ -8,8 +8,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from freehand import connections, mobile_entry
-from freehand.runtime import auth
+from freedroid import connections, mobile_entry
+from freedroid.runtime import auth
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -49,9 +49,9 @@ def _seed_two_accounts(store: auth.Store) -> None:
 
 
 def test_login_new_account_forces_prompt_login_and_dynamic_client(tmp_path: Path, monkeypatch):
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_URL", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_TOKEN", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_ANDROID", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_URL", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_TOKEN", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_ANDROID", raising=False)
     store = auth.Store(tmp_path)
     store.save({
         "active": "sub-1",
@@ -122,11 +122,11 @@ def test_store_and_http_switch_chatgpt_account(tmp_path: Path, monkeypatch):
     ws = tmp_path / "ws"
     home.mkdir()
     ws.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_URL", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_TOKEN", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_ANDROID", raising=False)
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_URL", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_TOKEN", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_ANDROID", raising=False)
 
     store = auth.Store(home)
     _seed_two_accounts(store)

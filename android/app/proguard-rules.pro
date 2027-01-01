@@ -1,5 +1,5 @@
 # Keep WebView @JavascriptInterface methods intact in R8/ProGuard release builds
--keepclassmembers class com.freehand.mobile.MobileBridge {
+-keepclassmembers class com.freedroid.mobile.MobileBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 -keepattributes JavascriptInterface

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from freehand import mobile_entry, toolpacks
+from freedroid import mobile_entry, toolpacks
 from test_all_features import _MockVaultServer
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -42,7 +42,7 @@ def main() -> None:
     ws = tmp / "ws"
     home.mkdir()
     ws.mkdir()
-    os.environ["FREEHAND_TOOLPACKS_DIR"] = str(home / "toolpacks")
+    os.environ["FREEDROID_TOOLPACKS_DIR"] = str(home / "toolpacks")
 
     # Build a verified test archive and a malicious zip-slip archive
     good_zip = tmp / "good_pack.zip"

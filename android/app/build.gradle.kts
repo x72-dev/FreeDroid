@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-    namespace = "com.freehand.mobile"
+    namespace = "com.freedroid.mobile"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.freehand.mobile"
+        applicationId = "com.freedroid.mobile"
         minSdk = 28
         targetSdk = 35
-        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 18)
-        versionName = (System.getenv("ANDROID_VERSION_NAME") ?: "0.3.2")
+        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 19)
+        versionName = (System.getenv("ANDROID_VERSION_NAME") ?: "0.3.3")
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

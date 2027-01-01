@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from freehand import server
+from freedroid import server
 
 
 def _make_zip_bytes(entries: list[tuple[str, bytes, int | None]]) -> bytes:
@@ -27,7 +27,7 @@ def _make_zip_bytes(entries: list[tuple[str, bytes, int | None]]) -> bytes:
 
 @pytest.fixture()
 def live_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "fh_home"))
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path / "fh_home"))
     work = tmp_path / "workspace"
     work.mkdir()
     httpd, hub = server.make_server(work, port=0)
@@ -105,7 +105,7 @@ def test_non_zip_binary_upload_and_auth_check(live_server) -> None:
 
 
 def test_app_js_uses_binary_upload_endpoint() -> None:
-    app_js = Path("src/freehand/web/app.js").read_text(encoding="utf-8")
+    app_js = Path("src/freedroid/web/app.js").read_text(encoding="utf-8")
     assert "Requires a local file path" not in app_js
     assert "/api/upload?" in app_js
     assert "Uploaded ZIP archive:" in app_js

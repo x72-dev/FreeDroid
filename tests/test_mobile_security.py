@@ -1,4 +1,4 @@
-"""Automated security & integration tests for Freehand-Mobile (Android)."""
+"""Automated security & integration tests for FreeDroid (Android)."""
 from __future__ import annotations
 
 import hmac
@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from freehand.runtime import auth, mobile_guard, mobile_sandbox, mobile_vault
-from freehand.runtime.agent import Agent
+from freedroid.runtime import auth, mobile_guard, mobile_sandbox, mobile_vault
+from freedroid.runtime.agent import Agent
 
 
 class _FakeKeystoreServer:
@@ -27,7 +27,7 @@ class _FakeKeystoreServer:
                 pass
 
             def _authed(self) -> bool:
-                given = self.headers.get("X-Freehand-Vault-Token", "")
+                given = self.headers.get("X-FreeDroid-Vault-Token", "")
                 return hmac.compare_digest(given, parent.token)
 
             def _send(self, code: int, payload: dict) -> None:
@@ -86,9 +86,9 @@ class _FakeKeystoreServer:
 def test_keystore_vault_never_writes_plaintext_auth_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     vault = _FakeKeystoreServer(token="super-secret-boot-token-256bit")
     try:
-        monkeypatch.setenv("FREEHAND_MOBILE_VAULT_URL", vault.url)
-        monkeypatch.setenv("FREEHAND_MOBILE_VAULT_TOKEN", vault.token)
-        monkeypatch.setenv("FREEHAND_MOBILE_ANDROID", "1")
+        monkeypatch.setenv("FREEDROID_MOBILE_VAULT_URL", vault.url)
+        monkeypatch.setenv("FREEDROID_MOBILE_VAULT_TOKEN", vault.token)
+        monkeypatch.setenv("FREEDROID_MOBILE_ANDROID", "1")
 
         store = auth.Store(root=tmp_path)
         assert store.set_api_key("OPENAI_API_KEY", "sk-proj-testkey1234567890abcdef") is True
@@ -97,7 +97,7 @@ def test_keystore_vault_never_writes_plaintext_auth_json(tmp_path: Path, monkeyp
         assert not (tmp_path / "auth.json").exists()
 
         # Wrong token must be rejected by the Keystore broker.
-        monkeypatch.setenv("FREEHAND_MOBILE_VAULT_TOKEN", "wrong-token")
+        monkeypatch.setenv("FREEDROID_MOBILE_VAULT_TOKEN", "wrong-token")
         with pytest.raises(mobile_vault.VaultError):
             mobile_vault.load_vault_state()
     finally:
@@ -107,24 +107,24 @@ def test_keystore_vault_never_writes_plaintext_auth_json(tmp_path: Path, monkeyp
 def test_sandbox_strips_all_api_keys_and_vault_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "sk-proj-leaked000000000000000000")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-leaked000000000000000000")
-    monkeypatch.setenv("FREEHAND_MOBILE_VAULT_TOKEN", "boot-token-never-expose")
-    monkeypatch.setenv("FREEHAND_MOBILE_VAULT_URL", "http://127.0.0.1:49999")
+    monkeypatch.setenv("FREEDROID_MOBILE_VAULT_TOKEN", "boot-token-never-expose")
+    monkeypatch.setenv("FREEDROID_MOBILE_VAULT_URL", "http://127.0.0.1:49999")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret-value")
     monkeypatch.setenv("SAFE_NORMAL_VAR", "hello-world")
 
     scrubbed = mobile_sandbox.scrub_sandbox_env(dict(os.environ))
     assert "OPENAI_API_KEY" not in scrubbed
     assert "ANTHROPIC_API_KEY" not in scrubbed
-    assert "FREEHAND_MOBILE_VAULT_TOKEN" not in scrubbed
-    assert "FREEHAND_MOBILE_VAULT_URL" not in scrubbed
+    assert "FREEDROID_MOBILE_VAULT_TOKEN" not in scrubbed
+    assert "FREEDROID_MOBILE_VAULT_URL" not in scrubbed
     assert "AWS_SECRET_ACCESS_KEY" not in scrubbed
     assert scrubbed["SAFE_NORMAL_VAR"] == "hello-world"
 
 
 def test_agent_tool_bash_cannot_see_secrets_and_redacts_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "sk-proj-supersecret99999999999999")
-    monkeypatch.setenv("FREEHAND_MOBILE_VAULT_TOKEN", "vault-token-987654321")
-    monkeypatch.setenv("FREEHAND_MOBILE_GUARD", "1")
+    monkeypatch.setenv("FREEDROID_MOBILE_VAULT_TOKEN", "vault-token-987654321")
+    monkeypatch.setenv("FREEDROID_MOBILE_GUARD", "1")
 
     sess_dir = tmp_path / "session"
     work_dir = tmp_path / "workspace"
@@ -139,10 +139,10 @@ def test_agent_tool_bash_cannot_see_secrets_and_redacts_output(tmp_path: Path, m
     assert "sk-proj-supersecret" not in out
     assert "vault-token-987654321" not in out
     assert "KEY=" in out
-    assert "FREEHAND_MOBILE_VAULT_TOKEN" not in out
+    assert "FREEDROID_MOBILE_VAULT_TOKEN" not in out
 
-    # 1b. Referencing FREEHAND_MOBILE_VAULT directly is hard-blocked before bash spawns.
-    blocked_vault = agent.tool_bash({"command": 'echo "$FREEHAND_MOBILE_VAULT_TOKEN"'}, k=6)
+    # 1b. Referencing FREEDROID_MOBILE_VAULT directly is hard-blocked before bash spawns.
+    blocked_vault = agent.tool_bash({"command": 'echo "$FREEDROID_MOBILE_VAULT_TOKEN"'}, k=6)
     assert "blocked by mobile security guard" in blocked_vault
 
     # 2. Even if a file or command prints a provider API key pattern, output is redacted.
@@ -151,13 +151,13 @@ def test_agent_tool_bash_cannot_see_secrets_and_redacts_output(tmp_path: Path, m
     assert mobile_sandbox.REDACTED in out2
 
     # 3. Prompt-injection attempts to read auth.json or /proc/*/environ are hard-blocked.
-    blocked1 = agent.tool_bash({"command": "cat ~/.freehand/auth.json"}, k=3)
+    blocked1 = agent.tool_bash({"command": "cat ~/.freedroid/auth.json"}, k=3)
     assert "blocked by mobile security guard" in blocked1
 
     blocked2 = agent.tool_bash({"command": "cat /proc/self/environ"}, k=4)
     assert "blocked by mobile security guard" in blocked2
 
-    blocked3 = agent.tool_bash({"command": "ls /data/data/com.freehand.mobile/shared_prefs"}, k=5)
+    blocked3 = agent.tool_bash({"command": "ls /data/data/com.freedroid.mobile/shared_prefs"}, k=5)
     assert "blocked by mobile security guard" in blocked3
 
 
@@ -200,7 +200,7 @@ def test_interactive_pre_bash_approval_allow_and_deny() -> None:
 
 
 def test_mobile_web_assets_are_wired_into_index_html() -> None:
-    web_dir = Path(__file__).resolve().parents[1] / "src" / "freehand" / "web"
+    web_dir = Path(__file__).resolve().parents[1] / "src" / "freedroid" / "web"
     html = (web_dir / "index.html").read_text(encoding="utf-8")
     assert (web_dir / "mobile-bridge.js").is_file()
     assert (web_dir / "mobile-ui.js").is_file()
@@ -211,8 +211,8 @@ def test_mobile_web_assets_are_wired_into_index_html() -> None:
 
 
 def test_server_imports_without_desktop_tui_deps() -> None:
-    """Verify freehand.server imports cleanly on Android without prompt_toolkit or rich."""
-    import freehand.server as srv
+    """Verify freedroid.server imports cleanly on Android without prompt_toolkit or rich."""
+    import freedroid.server as srv
     assert "/mobile-bridge.js" in srv.STATIC
     assert "/mobile-ui.js" in srv.STATIC
     assert "/mobile.css" in srv.STATIC

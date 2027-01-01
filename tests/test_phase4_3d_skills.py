@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from freehand import mobile_entry, session, toolpacks
-from freehand.tools import mesh3d
+from freedroid import mobile_entry, session, toolpacks
+from freedroid.tools import mesh3d
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -39,8 +39,8 @@ def test_builtin_3d_skills_gated_by_flag_and_user_override(tmp_path: Path, monke
     ws = tmp_path / "ws"
     home.mkdir()
     ws.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
 
     # Default Off -> zero built-in 3D skills injected
     names_off = {s["name"] for s in session.skills(ws)}
@@ -99,7 +99,7 @@ def test_mesh3d_cli_multipart_scene_glb(tmp_path: Path):
     }), encoding="utf-8")
     out_glb = tmp_path / "pagoda.glb"
     res = subprocess.run(
-        [sys.executable, "-m", "freehand.tools.mesh3d", "--scene", str(scene_json), "--output", str(out_glb)],
+        [sys.executable, "-m", "freedroid.tools.mesh3d", "--scene", str(scene_json), "--output", str(out_glb)],
         capture_output=True, text=True, check=True,
     )
     meta = json.loads(res.stdout)
@@ -116,8 +116,8 @@ def test_http_api_builtin_skills_endpoint(tmp_path: Path, monkeypatch):
     ws = tmp_path / "ws"
     home.mkdir()
     ws.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="phase4-vault-tok")
@@ -151,7 +151,7 @@ def test_http_api_builtin_skills_endpoint(tmp_path: Path, monkeypatch):
             d1 = json.loads(resp.read().decode("utf-8"))
             assert d1["enabled"] is True
             assert len(d1["skills"]) == 3
-            assert "freehand.tools.mesh3d" in d1["tools"]
+            assert "freedroid.tools.mesh3d" in d1["tools"]
     finally:
         mobile_entry.stop_server()
         vault.stop()

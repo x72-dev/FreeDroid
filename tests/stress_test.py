@@ -1,4 +1,4 @@
-"""Full-app concurrency & stability stress test for Freehand-Mobile."""
+"""Full-app concurrency & stability stress test for FreeDroid."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -47,8 +47,8 @@ def main():
         (ws / f"file_{i:03d}.txt").write_text(f"payload {i}\n")
 
     from test_all_features import _MockVaultServer
-    from freehand import mobile_entry, terminals
-    from freehand.runtime import mobile_guard, mobile_sandbox
+    from freedroid import mobile_entry, terminals
+    from freedroid.runtime import mobile_guard, mobile_sandbox
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="stress-vault-tok")
@@ -144,12 +144,12 @@ def main():
         # 3. 30 parallel sandbox env-scrub + secret redaction checks
         parent_env = dict(os.environ)
         parent_env["OPENAI_API_KEY"] = "sk-proj-STRESS-LEAK-CHECK-1234567890"
-        parent_env["FREEHAND_MOBILE_VAULT_TOKEN"] = "vault-stress-secret"
+        parent_env["FREEDROID_MOBILE_VAULT_TOKEN"] = "vault-stress-secret"
 
         def sandbox_job(i):
             clean = mobile_sandbox.scrub_sandbox_env(parent_env)
             assert "OPENAI_API_KEY" not in clean
-            assert "FREEHAND_MOBILE_VAULT_TOKEN" not in clean
+            assert "FREEDROID_MOBILE_VAULT_TOKEN" not in clean
             red = mobile_sandbox.redact_secrets(
                 f"job-{i} sk-proj-STRESS-LEAK-CHECK-1234567890",
                 known_secrets=["sk-proj-STRESS-LEAK-CHECK-1234567890"],

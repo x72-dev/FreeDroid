@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import session
-from freehand.runtime import mobile_sandbox
+from freedroid import session
+from freedroid.runtime import mobile_sandbox
 
 EXPECTED_REFERENCES = {
     "animation.md",
@@ -47,10 +47,10 @@ def test_game_quality_skill_always_loaded_and_mandatory_in_context(tmp_path: Pat
     ws = tmp_path / "ws"
     home.mkdir()
     ws.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
-    monkeypatch.delenv("FREEHAND_PROOT_BIN", raising=False)
-    monkeypatch.delenv("FREEHAND_PROOT_ROOTFS", raising=False)
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.delenv("FREEDROID_PROOT_BIN", raising=False)
+    monkeypatch.delenv("FREEDROID_PROOT_ROOTFS", raising=False)
 
     # Even with all opt-in flags OFF and project=False, freedroid-game-quality is present
     found = {s["name"]: s for s in session.skills(ws, project=False)}
@@ -83,10 +83,10 @@ def test_game_quality_skill_proot_mount_and_path_translation(tmp_path: Path, mon
     (rootfs / "bin" / "sh").write_text("#!/bin/sh\n", encoding="utf-8")
     proot_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
-    monkeypatch.setenv("FREEHAND_PROOT_BIN", str(proot_bin))
-    monkeypatch.setenv("FREEHAND_PROOT_ROOTFS", str(rootfs))
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.setenv("FREEDROID_PROOT_BIN", str(proot_bin))
+    monkeypatch.setenv("FREEDROID_PROOT_ROOTFS", str(rootfs))
 
     skills_host = str(mobile_sandbox.builtin_skills_host_dir())
     expected_bind = f"{skills_host}:{mobile_sandbox.PROOT_SKILLS_MOUNT}"
@@ -110,8 +110,8 @@ def test_user_can_still_override_game_quality_skill(tmp_path: Path, monkeypatch)
     ws = tmp_path / "ws"
     home.mkdir()
     ws.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
 
     custom = home / "skills" / "freedroid-game-quality"
     custom.mkdir(parents=True)

@@ -38,7 +38,7 @@
         </activity>
 
         <service
-            android:name=".FreehandService"
+            android:name=".FreeDroidService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
     </application>

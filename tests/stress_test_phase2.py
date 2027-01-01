@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from freehand import mobile_entry, terminals, toolpacks
-from freehand.runtime import advanced_terminal, mobile_sandbox
+from freedroid import mobile_entry, terminals, toolpacks
+from freedroid.runtime import advanced_terminal, mobile_sandbox
 from test_all_features import _MockVaultServer
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -41,12 +41,12 @@ def main() -> None:
     ws = tmp / "ws"
     home.mkdir()
     ws.mkdir()
-    os.environ["FREEHAND_TOOLPACKS_DIR"] = str(home / "toolpacks")
-    os.environ.pop("FREEHAND_ADVANCED_TERMINAL", None)
+    os.environ["FREEDROID_TOOLPACKS_DIR"] = str(home / "toolpacks")
+    os.environ.pop("FREEDROID_ADVANCED_TERMINAL", None)
 
     secret_val = "sk-proj-phase2-stress-secret-0123456789abcdef"
     os.environ["OPENAI_API_KEY"] = secret_val
-    os.environ["FREEHAND_MOBILE_VAULT_TOKEN"] = "vault-stress-secret-token"
+    os.environ["FREEDROID_MOBILE_VAULT_TOKEN"] = "vault-stress-secret-token"
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="phase2-stress-vault")
@@ -91,7 +91,7 @@ def main() -> None:
             try:
                 cmd = (
                     f'set -o pipefail; items=(x{i} y{i}); '
-                    f'echo "OUT:${{items[1]}}:${{FREEHAND_TERMINAL_MODE}}:${{OPENAI_API_KEY:-NONE}}:${{FREEHAND_MOBILE_VAULT_TOKEN:-NONE}}"'
+                    f'echo "OUT:${{items[1]}}:${{FREEDROID_TERMINAL_MODE}}:${{OPENAI_API_KEY:-NONE}}:${{FREEDROID_MOBILE_VAULT_TOKEN:-NONE}}"'
                 )
                 argv, cwd = mobile_sandbox.build_sandbox_argv(cmd, ws)
                 env = mobile_sandbox.scrub_sandbox_env(dict(os.environ))
@@ -118,7 +118,7 @@ def main() -> None:
                 t = terminals.Terminal(ws, f"stress-pty-{i}")
                 assert t.read()["mode"] == "advanced"
                 t.resize(40, 120)
-                t.write(f'echo "PTY_OK_{i}_${{FREEHAND_TERMINAL_MODE}}"\n')
+                t.write(f'echo "PTY_OK_{i}_${{FREEDROID_TERMINAL_MODE}}"\n')
                 deadline = time.time() + 5.0
                 while time.time() < deadline:
                     if f"PTY_OK_{i}_advanced" in t.read()["output"]:
@@ -141,7 +141,7 @@ def main() -> None:
         mobile_entry.stop_server()
         vault.stop()
         os.environ.pop("OPENAI_API_KEY", None)
-        os.environ.pop("FREEHAND_MOBILE_VAULT_TOKEN", None)
+        os.environ.pop("FREEDROID_MOBILE_VAULT_TOKEN", None)
 
 
 if __name__ == "__main__":

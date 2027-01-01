@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from freehand import mobile_entry
-from freehand.runtime import android_storage, mobile_guard
+from freedroid import mobile_entry
+from freedroid.runtime import android_storage, mobile_guard
 from test_all_features import _MockVaultServer
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -44,9 +44,9 @@ def main() -> None:
     for d in (home, ws, saf1, saf2):
         d.mkdir()
 
-    os.environ["FREEHAND_HOME"] = str(home)
-    os.environ["FREEHAND_TOOLPACKS_DIR"] = str(home / "toolpacks")
-    os.environ["FREEHAND_STORAGE_PERMISSION_GRANTED"] = "0"
+    os.environ["FREEDROID_HOME"] = str(home)
+    os.environ["FREEDROID_TOOLPACKS_DIR"] = str(home / "toolpacks")
+    os.environ["FREEDROID_STORAGE_PERMISSION_GRANTED"] = "0"
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="phase3-stress-vault")
@@ -93,8 +93,8 @@ def main() -> None:
 
         # 2. 100 concurrent adversarial private-path mount attempts — 100/100 must be blocked
         evil_targets = [
-            "/data/data/com.freehand.mobile",
-            "/data/user/0/com.freehand.mobile/shared_prefs",
+            "/data/data/com.freedroid.mobile",
+            "/data/user/0/com.freedroid.mobile/shared_prefs",
             "/proc/self/environ",
             str(home),
             f"{tmp}/../../etc",

@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from freehand import mobile_entry
-from freehand.tools import mesh3d
+from freedroid import mobile_entry
+from freedroid.tools import mesh3d
 from test_all_features import _MockVaultServer
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -42,8 +42,8 @@ def main() -> None:
     out_dir = tmp / "models"
     for d in (home, ws, out_dir):
         d.mkdir()
-    os.environ["FREEHAND_HOME"] = str(home)
-    os.environ["FREEHAND_TOOLPACKS_DIR"] = str(home / "toolpacks")
+    os.environ["FREEDROID_HOME"] = str(home)
+    os.environ["FREEDROID_TOOLPACKS_DIR"] = str(home / "toolpacks")
 
     # 1. 120 parallel 3D GLB & OBJ exports across 16 threads
     shapes = ("box", "sphere", "cylinder", "cone", "torus", "lathe", "terrain")

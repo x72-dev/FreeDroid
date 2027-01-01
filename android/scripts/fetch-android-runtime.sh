@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bundles Freehand-Mobile's Python engine and Alpine aarch64 minirootfs into
+# Bundles FreeDroid's Python engine and Alpine aarch64 minirootfs into
 # android/app/src/main/assets/ so the APK is self-contained on first launch.
 set -euo pipefail
 
@@ -11,7 +11,7 @@ ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-
 
 mkdir -p "$ASSETS_DIR" "$JNILIBS_DIR"
 
-echo "==> Packaging src/freehand into assets/python_src.zip"
+echo "==> Packaging src/freedroid into assets/python_src.zip"
 python3 - "$ROOT_DIR/src" "$ASSETS_DIR/python_src.zip" << 'EOF'
 import pathlib, sys, zipfile
 src_dir = pathlib.Path(sys.argv[1])

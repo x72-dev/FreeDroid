@@ -1,4 +1,4 @@
-"""Comprehensive feature-by-feature test suite for Freehand-Mobile."""
+"""Comprehensive feature-by-feature test suite for FreeDroid."""
 from __future__ import annotations
 
 import http.server
@@ -53,7 +53,7 @@ class _MockVaultServer:
                 pass
 
             def _check_auth(self):
-                if self.headers.get("X-Freehand-Vault-Token") != vault.token:
+                if self.headers.get("X-FreeDroid-Vault-Token") != vault.token:
                     self.send_response(403)
                     self.end_headers()
                     return False
@@ -121,16 +121,16 @@ def live_env():
 
     home = Path(tempfile.mkdtemp(prefix="fh_feat_home_"))
     ws = Path(tempfile.mkdtemp(prefix="fh_feat_ws_"))
-    (ws / "README.md").write_text("# Freehand Mobile Test Project\n")
+    (ws / "README.md").write_text("# FreeDroid Test Project\n")
     (ws / "app.py").write_text("print('hello mobile')\n")
     subprocess.run(["git", "init", "-q"], cwd=ws, check=True)
-    subprocess.run(["git", "config", "user.email", "test@freehand.local"], cwd=ws, check=True)
-    subprocess.run(["git", "config", "user.name", "Freehand Test"], cwd=ws, check=True)
+    subprocess.run(["git", "config", "user.email", "test@freedroid.local"], cwd=ws, check=True)
+    subprocess.run(["git", "config", "user.name", "FreeDroid Test"], cwd=ws, check=True)
     subprocess.run(["git", "add", "."], cwd=ws, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "initial"], cwd=ws, check=True)
     (ws / "app.py").write_text("print('hello mobile updated')\n")
 
-    from freehand import mobile_entry
+    from freedroid import mobile_entry
 
     mobile_entry.stop_server()
     full_url = mobile_entry.start_server(str(home), str(ws), vault.url, vault.token)
@@ -191,9 +191,9 @@ def test_01_server_boot_auth_and_static_assets(live_env):
 
 
 def test_02_ui_mobile_layout_and_kotlin_insets_contract():
-    css = (ROOT / "src/freehand/web/mobile.css").read_text()
-    js = (ROOT / "src/freehand/web/mobile-ui.js").read_text()
-    kt = (ROOT / "android/app/src/main/java/com/freehand/mobile/MainActivity.kt").read_text()
+    css = (ROOT / "src/freedroid/web/mobile.css").read_text()
+    js = (ROOT / "src/freedroid/web/mobile-ui.js").read_text()
+    kt = (ROOT / "android/app/src/main/java/com/freedroid/mobile/MainActivity.kt").read_text()
 
     # Mobile CSS must keep sidebar off-canvas by default and enforce 1-column layout
     assert "grid-template-columns: minmax(0, 1fr) !important;" in css
@@ -202,10 +202,10 @@ def test_02_ui_mobile_layout_and_kotlin_insets_contract():
     assert "html.fh-mobile #menu" in css
     assert "html.fh-mobile #drawer" in css
 
-    # Mobile JS must use auth.js token helper and freehandPanels API
-    assert "window.freehandAuthHeaders" in js
-    assert "freehandAuthToken" in js
-    assert "window.freehandPanels" in js
+    # Mobile JS must use auth.js token helper and freedroidPanels API
+    assert "window.freedroidAuthHeaders" in js
+    assert "freedroidAuthToken" in js
+    assert "window.freedroidPanels" in js
     assert 'app.classList.remove("nav")' in js
 
     # Android MainActivity must handle API 35 edge-to-edge WindowInsets + viewport
@@ -217,11 +217,11 @@ def test_02_ui_mobile_layout_and_kotlin_insets_contract():
 
 
 def test_03_keystore_vault_broker_and_zero_plaintext_auth_json(live_env):
-    from freehand.runtime import mobile_vault
+    from freedroid.runtime import mobile_vault
 
     vault = live_env["vault"]
     # Wrong vault token must return 403
-    st, _, _ = _http(f"{vault.url}/vault/state", headers={"X-Freehand-Vault-Token": "wrong"})
+    st, _, _ = _http(f"{vault.url}/vault/state", headers={"X-FreeDroid-Vault-Token": "wrong"})
     assert st == 403
 
     # Save & retrieve via mobile_vault
@@ -243,16 +243,16 @@ def test_03_keystore_vault_broker_and_zero_plaintext_auth_json(live_env):
 
 
 def test_04_sandbox_env_stripping_and_output_redaction():
-    from freehand.runtime import mobile_sandbox
+    from freedroid.runtime import mobile_sandbox
 
     parent = dict(os.environ)
     parent["OPENAI_API_KEY"] = "sk-proj-SuperSecretLeak1234567890"
     parent["ANTHROPIC_API_KEY"] = "sk-ant-SuperSecretLeak1234567890"
-    parent["FREEHAND_MOBILE_VAULT_TOKEN"] = "vault-token-secret"
+    parent["FREEDROID_MOBILE_VAULT_TOKEN"] = "vault-token-secret"
     parent["AWS_SECRET_ACCESS_KEY"] = "aws-secret-key"
 
     clean = mobile_sandbox.scrub_sandbox_env(parent)
-    for forbidden in ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "FREEHAND_MOBILE_VAULT_TOKEN", "AWS_SECRET_ACCESS_KEY"]:
+    for forbidden in ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "FREEDROID_MOBILE_VAULT_TOKEN", "AWS_SECRET_ACCESS_KEY"]:
         assert forbidden not in clean
 
     redacted = mobile_sandbox.redact_secrets(
@@ -264,16 +264,16 @@ def test_04_sandbox_env_stripping_and_output_redaction():
 
 
 def test_05_security_guard_hard_blocks_and_interactive_approval_api(live_env):
-    from freehand.runtime import mobile_guard
+    from freedroid.runtime import mobile_guard
 
     base = live_env["base_url"]
     hdrs = live_env["headers"]
 
     # Hard blocks must deny immediately
     for bad in [
-        "cat /data/data/com.freehand.mobile/files/auth.json",
+        "cat /data/data/com.freedroid.mobile/files/auth.json",
         "cat /proc/1/environ",
-        "echo $FREEHAND_MOBILE_VAULT_TOKEN",
+        "echo $FREEDROID_MOBILE_VAULT_TOKEN",
     ]:
         refusal = mobile_guard.GUARD.check_or_block("feat-s1", bad)
         assert refusal is not None, f"Expected hard-block for: {bad}"
@@ -344,12 +344,12 @@ def test_06_workbench_files_git_and_desktop_action_guards(live_env):
 
 
 def test_07_pty_terminal_lifecycle_and_env_isolation(live_env):
-    from freehand import terminals
+    from freedroid import terminals
 
     os.environ["OPENAI_API_KEY"] = "sk-proj-MUST-NOT-APPEAR-IN-PTY-99999"
     term = terminals.Terminal(live_env["ws"], owner="pty-test-session")
     try:
-        term.write("echo FREEHAND_PTY_OK; env | grep OPENAI_API_KEY || echo NO_KEY_LEAK\n")
+        term.write("echo FREEDROID_PTY_OK; env | grep OPENAI_API_KEY || echo NO_KEY_LEAK\n")
         collected = ""
         cursor = 0
         for _ in range(35):
@@ -359,7 +359,7 @@ def test_07_pty_terminal_lifecycle_and_env_isolation(live_env):
             if "NO_KEY_LEAK" in collected:
                 break
             time.sleep(0.1)
-        assert "FREEHAND_PTY_OK" in collected
+        assert "FREEDROID_PTY_OK" in collected
         assert "NO_KEY_LEAK" in collected
         assert "MUST-NOT-APPEAR-IN-PTY" not in collected
         term.resize(40, 120)
@@ -377,7 +377,7 @@ def test_08_session_ticket_bootstrap_and_sse_stream(live_env):
     assert st == 200
     bt = json.loads(raw)["ticket"]
     st, js_body, _ = _http(f"{base}/api/workbench/bootstrap.js?ticket={urllib.parse.quote(bt)}")
-    assert st == 200 and b"freehandSavedState" in js_body
+    assert st == 200 and b"freedroidSavedState" in js_body
 
     # Session detail + asset ticket + SSE stream
     st, raw, _ = _http(f"{base}/api/sessions/{sid}", headers=hdrs)
@@ -395,7 +395,7 @@ def test_08_session_ticket_bootstrap_and_sse_stream(live_env):
 
 
 def test_09_proot_always_uses_alpine_bin_sh(tmp_path, monkeypatch):
-    from freehand.runtime import mobile_sandbox
+    from freedroid.runtime import mobile_sandbox
 
     fake_proot = tmp_path / "libproot.so"
     fake_proot.write_bytes(b"ELF")
@@ -404,8 +404,8 @@ def test_09_proot_always_uses_alpine_bin_sh(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
 
-    monkeypatch.setenv("FREEHAND_PROOT_BIN", str(fake_proot))
-    monkeypatch.setenv("FREEHAND_PROOT_ROOTFS", str(fake_rootfs))
+    monkeypatch.setenv("FREEDROID_PROOT_BIN", str(fake_proot))
+    monkeypatch.setenv("FREEDROID_PROOT_ROOTFS", str(fake_rootfs))
 
     argv, _ = mobile_sandbox.build_sandbox_argv("apk --version", ws, shell="/system/bin/sh")
     assert "/system/bin/sh" not in argv

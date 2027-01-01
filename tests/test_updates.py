@@ -5,7 +5,7 @@ import io
 import json
 from unittest import mock
 
-from freehand import updates
+from freedroid import updates
 
 
 def _fake_resp(payload: dict):
@@ -25,7 +25,7 @@ def test_semver_comparison():
 
 
 def test_check_for_updates_caches_24h_and_supports_force(tmp_path, monkeypatch):
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
     payload = {
         "tag_name": "v0.2.12",
         "html_url": "https://github.com/x72-dev/FreeDroid/releases/tag/v0.2.12",
@@ -64,7 +64,7 @@ def test_check_for_updates_caches_24h_and_supports_force(tmp_path, monkeypatch):
 
 
 def test_check_for_updates_fails_silently_offline(tmp_path, monkeypatch):
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
     with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
         res = updates.check_for_updates(force=True, current_version="0.2.11")
     assert res["available"] is False

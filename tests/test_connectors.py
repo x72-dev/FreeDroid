@@ -10,8 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from freehand import server
-from freehand.runtime import agent, connectors, mobile_sandbox, mobile_vault
+from freedroid import server
+from freedroid.runtime import agent, connectors, mobile_sandbox, mobile_vault
 
 
 def test_composio_agent_tool_registered():
@@ -23,9 +23,9 @@ def test_composio_agent_tool_registered():
 
 
 def test_composio_key_never_leaks_to_state_or_ui(tmp_path, monkeypatch):
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_URL", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_ANDROID", raising=False)
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_URL", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_ANDROID", raising=False)
 
     st = connectors.save_config(api_key="ak_live_supersecret_987654", user_id="user-x72", enabled=True)
     assert st["configured"] is True
@@ -61,7 +61,7 @@ def test_composio_android_keystore_vault_broker(tmp_path, monkeypatch):
             pass
 
         def _auth(self):
-            return self.headers.get("X-Freehand-Vault-Token") == vault_token
+            return self.headers.get("X-FreeDroid-Vault-Token") == vault_token
 
         def do_GET(self):
             if not self._auth():
@@ -106,10 +106,10 @@ def test_composio_android_keystore_vault_broker(tmp_path, monkeypatch):
     vt = threading.Thread(target=vh.serve_forever, daemon=True)
     vt.start()
 
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
-    monkeypatch.setenv("FREEHAND_MOBILE_VAULT_URL", f"http://127.0.0.1:{vport}")
-    monkeypatch.setenv("FREEHAND_MOBILE_VAULT_TOKEN", vault_token)
-    monkeypatch.setenv("FREEHAND_MOBILE_ANDROID", "1")
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
+    monkeypatch.setenv("FREEDROID_MOBILE_VAULT_URL", f"http://127.0.0.1:{vport}")
+    monkeypatch.setenv("FREEDROID_MOBILE_VAULT_TOKEN", vault_token)
+    monkeypatch.setenv("FREEDROID_MOBILE_ANDROID", "1")
 
     try:
         st = connectors.save_config(api_key="ak_vault_secret_only_031", enabled=True)
@@ -130,9 +130,9 @@ def test_composio_android_keystore_vault_broker(tmp_path, monkeypatch):
 
 def test_composio_full_v3_oauth_and_tool_execution_flow(tmp_path, monkeypatch):
     """Test real HTTP flow against a loopback Composio v3/v3.1 server."""
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_URL", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_ANDROID", raising=False)
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_URL", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_ANDROID", raising=False)
 
     created_auth_configs: list[dict] = []
     link_requests: list[dict] = []
@@ -304,9 +304,9 @@ def test_composio_full_v3_oauth_and_tool_execution_flow(tmp_path, monkeypatch):
 
 
 def test_live_http_composio_api_auth_crud_and_concurrency(tmp_path, monkeypatch):
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
-    monkeypatch.delenv("FREEHAND_MOBILE_VAULT_URL", raising=False)
-    monkeypatch.delenv("FREEHAND_MOBILE_ANDROID", raising=False)
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
+    monkeypatch.delenv("FREEDROID_MOBILE_VAULT_URL", raising=False)
+    monkeypatch.delenv("FREEDROID_MOBILE_ANDROID", raising=False)
 
     httpd, hub = server.make_server(tmp_path, 0)
     token = hub.token
@@ -367,8 +367,8 @@ def test_proot_network_setup_configures_ipv6_dns_hosts_and_ca_bundle(tmp_path, m
     (rootfs / "bin").mkdir(parents=True)
     (rootfs / "bin" / "sh").write_bytes(b"sh")
 
-    monkeypatch.setenv("FREEHAND_PROOT_BIN", str(fake_proot))
-    monkeypatch.setenv("FREEHAND_PROOT_ROOTFS", str(rootfs))
+    monkeypatch.setenv("FREEDROID_PROOT_BIN", str(fake_proot))
+    monkeypatch.setenv("FREEDROID_PROOT_ROOTFS", str(rootfs))
 
     env = mobile_sandbox.scrub_sandbox_env({"PATH": "/usr/bin", "GITHUB_TOKEN": "secret123"})
     assert "GITHUB_TOKEN" not in env

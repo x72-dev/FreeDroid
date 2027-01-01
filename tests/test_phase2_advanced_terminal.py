@@ -11,15 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from freehand import mobile_entry, terminals, toolpacks
-from freehand.runtime import advanced_terminal, mobile_sandbox
+from freedroid import mobile_entry, terminals, toolpacks
+from freedroid.runtime import advanced_terminal, mobile_sandbox
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def test_standard_mode_unchanged_by_default(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(tmp_path / "toolpacks"))
-    monkeypatch.delenv("FREEHAND_ADVANCED_TERMINAL", raising=False)
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(tmp_path / "toolpacks"))
+    monkeypatch.delenv("FREEDROID_ADVANCED_TERMINAL", raising=False)
 
     assert advanced_terminal.is_advanced_terminal_enabled() is False
     assert advanced_terminal.default_bash_timeout_s(120) == 120
@@ -34,8 +34,8 @@ def test_standard_mode_unchanged_by_default(tmp_path: Path, monkeypatch):
     ws = tmp_path / "ws"
     ws.mkdir()
 
-    monkeypatch.setenv("FREEHAND_PROOT_BIN", str(fake_proot))
-    monkeypatch.setenv("FREEHAND_PROOT_ROOTFS", str(rootfs))
+    monkeypatch.setenv("FREEDROID_PROOT_BIN", str(fake_proot))
+    monkeypatch.setenv("FREEDROID_PROOT_ROOTFS", str(rootfs))
 
     # Even if /bin/bash exists in rootfs, Standard Mode MUST stay on /bin/sh
     argv, _ = mobile_sandbox.build_sandbox_argv("echo hi", ws)
@@ -45,8 +45,8 @@ def test_standard_mode_unchanged_by_default(tmp_path: Path, monkeypatch):
 
 def test_advanced_mode_enables_bash_toolpack_binds_and_300s_timeout(tmp_path: Path, monkeypatch):
     tp_root = tmp_path / "toolpacks"
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(tp_root))
-    monkeypatch.delenv("FREEHAND_ADVANCED_TERMINAL", raising=False)
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(tp_root))
+    monkeypatch.delenv("FREEDROID_ADVANCED_TERMINAL", raising=False)
 
     mgr = toolpacks.ToolPackManager(tp_root)
     mgr.set_flag("advanced_terminal", True)
@@ -65,8 +65,8 @@ def test_advanced_mode_enables_bash_toolpack_binds_and_300s_timeout(tmp_path: Pa
     ws = tmp_path / "ws"
     ws.mkdir()
 
-    monkeypatch.setenv("FREEHAND_PROOT_BIN", str(fake_proot))
-    monkeypatch.setenv("FREEHAND_PROOT_ROOTFS", str(rootfs))
+    monkeypatch.setenv("FREEDROID_PROOT_BIN", str(fake_proot))
+    monkeypatch.setenv("FREEDROID_PROOT_ROOTFS", str(rootfs))
 
     assert advanced_terminal.is_advanced_terminal_enabled() is True
     assert advanced_terminal.default_bash_timeout_s(120) == 300
@@ -79,15 +79,15 @@ def test_advanced_mode_enables_bash_toolpack_binds_and_300s_timeout(tmp_path: Pa
     # Zero-Key-Exposure MUST still hold in Advanced Mode!
     scrubbed = mobile_sandbox.scrub_sandbox_env({
         "OPENAI_API_KEY": "sk-secret-1234567890123456789012",
-        "FREEHAND_MOBILE_VAULT_TOKEN": "vault-tok",
+        "FREEDROID_MOBILE_VAULT_TOKEN": "vault-tok",
         "MY_CUSTOM_SECRET": "hidden",
         "NORMAL_VAR": "kept",
     })
     assert "OPENAI_API_KEY" not in scrubbed
-    assert "FREEHAND_MOBILE_VAULT_TOKEN" not in scrubbed
+    assert "FREEDROID_MOBILE_VAULT_TOKEN" not in scrubbed
     assert "MY_CUSTOM_SECRET" not in scrubbed
     assert scrubbed["NORMAL_VAR"] == "kept"
-    assert scrubbed["FREEHAND_TERMINAL_MODE"] == "advanced"
+    assert scrubbed["FREEDROID_TERMINAL_MODE"] == "advanced"
     assert scrubbed["PAGER"] == "cat"
     assert scrubbed["GIT_TERMINAL_PROMPT"] == "0"
     assert scrubbed["SHELL"] == "/bin/bash"
@@ -115,8 +115,8 @@ def test_live_http_terminal_status_and_advanced_pty(tmp_path: Path, monkeypatch)
     ws = tmp_path / "ws"
     home.mkdir()
     ws.mkdir()
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
-    monkeypatch.delenv("FREEHAND_ADVANCED_TERMINAL", raising=False)
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.delenv("FREEDROID_ADVANCED_TERMINAL", raising=False)
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="phase2-vault-tok")
@@ -161,7 +161,7 @@ def test_live_http_terminal_status_and_advanced_pty(tmp_path: Path, monkeypatch)
         t = terminals.Terminal(ws, "phase2-test")
         try:
             assert t.read()["mode"] == "advanced"
-            t.write("set -o pipefail; arr=(alpha beta); echo \"RES:${arr[1]}:${FREEHAND_TERMINAL_MODE}\"\n")
+            t.write("set -o pipefail; arr=(alpha beta); echo \"RES:${arr[1]}:${FREEDROID_TERMINAL_MODE}\"\n")
             import time
             deadline = time.time() + 5.0
             out = ""

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Freehand-Mobile"
+rootProject.name = "FreeDroid"
 include(":app")

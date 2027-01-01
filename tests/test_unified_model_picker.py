@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from freehand import connections, control, session
+from freedroid import connections, control, session
 
 
 def test_existing_session_switches_across_connections_and_syncs_settings(
@@ -15,7 +15,7 @@ def test_existing_session_switches_across_connections_and_syncs_settings(
     fh_home = tmp_path / "fh_home"
     work = tmp_path / "workspace"
     work.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(fh_home))
+    monkeypatch.setenv("FREEDROID_HOME", str(fh_home))
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-openai-1234567890abcdef")
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test-1234567890abcdef")
 
@@ -77,7 +77,7 @@ def test_existing_session_switches_across_connections_and_syncs_settings(
 
 
 def test_app_js_unified_picker_loads_all_connections_in_existing_chats() -> None:
-    app_js = Path("src/freehand/web/app.js").read_text(encoding="utf-8")
+    app_js = Path("src/freedroid/web/app.js").read_text(encoding="utf-8")
     assert "UNIFIED_RECENT_KEY" in app_js
     assert "loadAllConnections();" in app_js
     assert 'section: "Recent"' in app_js

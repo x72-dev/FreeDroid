@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from freehand import mobile_entry, toolpacks
-from freehand.runtime import android_storage
+from freedroid import mobile_entry, toolpacks
+from freedroid.runtime import android_storage
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -20,8 +20,8 @@ def test_storage_saf_default_on_and_play_protect_clean(tmp_path: Path, monkeypat
     saf_dir = tmp_path / "my_docs"
     saf_dir.mkdir()
 
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(tp_root))
-    monkeypatch.setenv("FREEHAND_SAF_SYNC_DIR", str(saf_dir))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(tp_root))
+    monkeypatch.setenv("FREEDROID_SAF_SYNC_DIR", str(saf_dir))
 
     binds = android_storage.resolve_storage_binds(tp_root)
     assert len(binds) == 1 and binds[0][1] == "/mnt/android"
@@ -35,7 +35,7 @@ def test_saf_register_and_clear(tmp_path: Path, monkeypatch):
     tp_root = tmp_path / "toolpacks"
     saf_dir = tmp_path / "docs_saf"
     saf_dir.mkdir()
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(tp_root))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(tp_root))
 
     android_storage.register_saf_folder(str(saf_dir), "Docs", tp_root)
     binds = android_storage.resolve_storage_binds(tp_root)
@@ -47,13 +47,13 @@ def test_saf_register_and_clear(tmp_path: Path, monkeypatch):
 
 def test_forbidden_private_paths_rejected_as_storage_mounts(tmp_path: Path, monkeypatch):
     tp_root = tmp_path / "toolpacks"
-    home = tmp_path / "freehand_home"
+    home = tmp_path / "freedroid_home"
     home.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
 
     for bad in [
-        "/data/data/com.freehand.mobile/files",
-        "/data/user/0/com.freehand.mobile/shared_prefs",
+        "/data/data/com.freedroid.mobile/files",
+        "/data/user/0/com.freedroid.mobile/shared_prefs",
         "/proc/self",
         "/sys/kernel",
         str(home),
@@ -70,8 +70,8 @@ def test_http_api_storage_endpoints_and_clean_manifest_contracts(tmp_path: Path,
     ws = tmp_path / "ws"
     saf = tmp_path / "saf_folder"
     home.mkdir(); ws.mkdir(); saf.mkdir()
-    monkeypatch.setenv("FREEHAND_HOME", str(home))
-    monkeypatch.setenv("FREEHAND_TOOLPACKS_DIR", str(home / "toolpacks"))
+    monkeypatch.setenv("FREEDROID_HOME", str(home))
+    monkeypatch.setenv("FREEDROID_TOOLPACKS_DIR", str(home / "toolpacks"))
 
     mobile_entry.stop_server()
     vault = _MockVaultServer(token="p3-vault-tok")
@@ -107,6 +107,6 @@ def test_http_api_storage_endpoints_and_clean_manifest_contracts(tmp_path: Path,
     assert "MANAGE_EXTERNAL_STORAGE" not in manifest
     assert "READ_EXTERNAL_STORAGE" not in manifest
     assert "WRITE_EXTERNAL_STORAGE" not in manifest
-    psm = (repo / "android/app/src/main/java/com/freehand/mobile/ProotSandboxManager.kt").read_text(encoding="utf-8")
+    psm = (repo / "android/app/src/main/java/com/freedroid/mobile/ProotSandboxManager.kt").read_text(encoding="utf-8")
     assert "isExternalStorageManager" not in psm
-    assert "FREEHAND_SAF_SYNC_DIR" in psm
+    assert "FREEDROID_SAF_SYNC_DIR" in psm

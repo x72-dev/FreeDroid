@@ -7,9 +7,9 @@ import time
 from types import SimpleNamespace
 from unittest import mock
 
-from freehand import session
-from freehand.runtime import agent, web_research
-from freehand.server import Hub
+from freedroid import session
+from freedroid.runtime import agent, web_research
+from freedroid.server import Hub
 
 
 def test_ssrf_guard_blocks_local_and_private_targets():
@@ -69,7 +69,7 @@ def test_agent_exposes_web_research_tools():
 
 
 def test_session_info_cache_avoids_rereading_transcript(tmp_path, monkeypatch):
-    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path))
+    monkeypatch.setenv("FREEDROID_HOME", str(tmp_path))
     sdir = tmp_path / "sessions" / "s1"
     sdir.mkdir(parents=True)
     (sdir / "session.json").write_text(json.dumps({"id": "s1", "interactive": True}), encoding="utf-8")
