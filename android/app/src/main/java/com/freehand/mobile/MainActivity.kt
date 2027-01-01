@@ -493,7 +493,7 @@ class MainActivity : AppCompatActivity() {
         val uri = intent.data
         if (uri != null && uri.scheme == "freedroid" && uri.host == "auth-callback") {
             val source = uri.getQueryParameter("source") ?: ""
-            val toolkit = uri.getQueryParameter("toolkit") ?: ""
+            val toolkit = uri.getQueryParameter("toolkit") ?: uri.getQueryParameter("connector") ?: ""
             val safeSource = source.replace(Regex("[^a-zA-Z0-9_-]"), "")
             val safeToolkit = toolkit.replace(Regex("[^a-zA-Z0-9_-]"), "")
             webView.post {

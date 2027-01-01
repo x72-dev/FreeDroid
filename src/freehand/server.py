@@ -1068,6 +1068,16 @@ class Handler(BaseHTTPRequestHandler):
             from freehand import updates
             force = str(query.get("force") or "").lower() in ("1", "true", "yes")
             self.json(updates.check_for_updates(force=force))
+        elif parts == ["api", "oauth-mcp", "list"]:
+            from freehand.runtime import mcp_oauth
+            self.json({"connectors": mcp_oauth.list_connectors()})
+        elif parts == ["api", "oauth-mcp", "status"]:
+            from freehand.runtime import mcp_oauth
+            cid = str(query.get("id") or "").strip()
+            try:
+                self.json(mcp_oauth.flow_status(cid))
+            except ValueError as exc:
+                self.json({"error": str(exc)}, status=400)
         elif parts == ["api", "composio", "status"]:
             from freehand.runtime import connectors
             self.json(connectors.get_status())
@@ -1508,6 +1518,31 @@ class Handler(BaseHTTPRequestHandler):
             except auth.AuthError as exc:
                 raise ApiError(400, str(exc)) from None
             return connections.overview()
+        if len(parts) == 3 and parts[:2] == ["api", "oauth-mcp"]:
+            from freehand.runtime import mcp_oauth
+            op = parts[2]
+            cid = str(data.get("id") or "").strip().lower()
+            try:
+                if op == "connect":
+                    url = str(data.get("url") or "").strip()
+                    name = str(data.get("name") or "").strip()
+                    return mcp_oauth.start_oauth(cid, mcp_url=url, name=name)
+                if op == "disconnect":
+                    return mcp_oauth.disconnect(cid)
+                if op == "toggle":
+                    return mcp_oauth.toggle(cid, bool(data.get("enabled")))
+                if op == "test":
+                    specs = mcp_oauth.connected_mcp_servers()
+                    if cid not in specs:
+                        raise ValueError(f"{cid} is not connected.")
+                    with mcp.Client(cid, specs[cid]) as client:
+                        found = client.tools()
+                    return {"ok": True, "tools": len(found), "detail": f"Connected · {len(found)} tools available"}
+            except ValueError as exc:
+                raise ApiError(400, str(exc)) from None
+            except (RuntimeError, mcp.McpError) as exc:
+                raise ApiError(502, str(exc)) from None
+            raise ApiError(404, "Unknown OAuth MCP action.")
         if len(parts) >= 3 and parts[:2] == ["api", "composio"]:
             from freehand.runtime import connectors
             sub = parts[2:]

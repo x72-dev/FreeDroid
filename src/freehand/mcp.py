@@ -63,6 +63,11 @@ def servers(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
         merged.update(nedo_bridge.builtin_nedo_mcp_servers())
     except Exception:
         pass
+    try:
+        from freehand.runtime import mcp_oauth
+        merged.update(mcp_oauth.connected_mcp_servers())
+    except Exception:
+        pass
     found = settings.get("mcp_servers")
     if isinstance(found, dict):
         for k, v in found.items():
@@ -172,6 +177,15 @@ class Stdio:
             self.proc.kill()
 
 
+def _http_ssl_context():
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
 class Http:
     """A server at a URL: each message is a POST; its answer is one JSON message, or an event stream of them."""
 
@@ -179,21 +193,34 @@ class Http:
         self.url = str(spec["url"])
         value = str if spec.get("_literal") else expand
         self.headers = {str(k): value(v) for k, v in (spec.get("headers") or {}).items()}
+        self.oauth_id: str | None = str(spec.get("oauth_id") or "").strip() or None
         self.session: str | None = None
         self.version: str | None = None
         self.inbox: deque[dict[str, Any]] = deque()
         self.timeout = TIMEOUT_S
 
+    def _auth_headers(self, *, force_refresh: bool = False) -> dict[str, str]:
+        if not self.oauth_id:
+            return {}
+        from freehand.runtime import mcp_oauth
+        tok = mcp_oauth.get_valid_access_token(self.oauth_id, force_refresh=force_refresh)
+        if not tok:
+            raise McpError(f"OAuth session for {self.oauth_id} expired. Reconnect in Settings -> Connectors.")
+        return {"Authorization": f"Bearer {tok}"}
+
     def send(self, message: dict[str, Any]) -> None:
+        self._send_once(message, force_refresh=False)
+
+    def _send_once(self, message: dict[str, Any], *, force_refresh: bool) -> None:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-                   "User-Agent": f"freehand/{__version__}", **self.headers}
+                   "User-Agent": f"freehand/{__version__}", **self.headers, **self._auth_headers(force_refresh=force_refresh)}
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         if self.version:
             headers["MCP-Protocol-Version"] = self.version
         req = urllib.request.Request(self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=_http_ssl_context()) as resp:
                 self.session = resp.headers.get("Mcp-Session-Id") or self.session
                 kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
                 if kind == "text/event-stream":
@@ -216,6 +243,8 @@ class Http:
                     if body.strip():
                         self._take(body.decode("utf-8", "replace"))
         except urllib.error.HTTPError as exc:
+            if exc.code == 401 and self.oauth_id and not force_refresh:
+                return self._send_once(message, force_refresh=True)
             detail = exc.read().decode("utf-8", "replace")[:500].strip()
             raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else "")) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:

@@ -5549,7 +5549,7 @@ const SETTINGS_HEADS = {
   appearance: ["Appearance", "Theme, type and spacing. The theme follows you to every window."],
   account: ["Models", "The model new conversations use, and how FreeDroid reaches it. Open conversations keep theirs."],
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
-  mcp: ["Connectors", "Connect 1,000+ apps with official OAuth via Composio (single Keystore Vault key) alongside custom MCP servers."],
+  mcp: ["Connectors", "Sign in with official 1-click OAuth 2.1 (zero API keys) for remote MCP apps, plus optional Composio & custom MCP servers."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
   extensions: ["Extensions", "Opt-in capabilities and downloadable tool packs. Turn on what you need—everything stays off by default."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
@@ -5836,11 +5836,291 @@ async function openSettings(tab = null, adding = null) {
         window.freehandWorkbench?.render("limits", limits);
       },
       mcp() {
-        const hubHeader = el("h3", "", "Composio Connectors");
+        const BRAND_LOGOS = {
+          notion: { bg: "#ffffff", fg: "#000000", svg: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M4.5 3.8 15.6 3c1.1-.1 1.4.2 2.2.8l2.5 1.8c.4.3.5.5.5.9v13.2c0 .9-.3 1.4-1.5 1.5L6.8 22c-.9.1-1.3-.1-1.8-.7l-2.3-3c-.5-.7-.7-1.1-.7-1.9V5.3c0-.9.3-1.4 1.5-1.5zm1.9 3.6c-.4.1-.5.3-.5.6v9.8c0 .5.2.8.7.8l10.6-.6c.5 0 .7-.3.7-.8V7.6c0-.4-.2-.7-.7-.7l-10.8.5zm2.2 1.8h1.9l3.3 5.2V9.2h1.7v7.6h-1.8l-3.4-5.4v5.4H8.6V9.2z"/></svg>' },
+          linear: { bg: "#5E6AD2", fg: "#ffffff", svg: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M2.6 13.7a9.7 9.7 0 0 0 7.7 7.7l-7.7-7.7zm-.4-2.8 10.9 10.9c.7-.1 1.4-.3 2-.6L2.8 8.9c-.3.6-.5 1.3-.6 2zm1.5-3.8 13.2 13.2c.5-.3 1-.7 1.4-1.1L4.8 5.7c-.4.4-.8.9-1.1 1.4zm2.4-2.4L19.3 18a9.7 9.7 0 0 0-13.2-13.3z"/></svg>' },
+          github: { bg: "#181717", fg: "#ffffff", svg: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 .5A11.5 11.5 0 0 0 8.4 22.9c.6.1.8-.2.8-.6v-2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg>' },
+          vercel: { bg: "#000000", fg: "#ffffff", svg: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 3.5 22 20.5H2L12 3.5z"/></svg>' },
+          supabase: { bg: "#1c1c1c", fg: "#3ECF8E", svg: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M13.3 21.3c-.6.8-1.9.3-1.9-.7V13h7.8c1 0 1.6 1.2.9 2l-6.8 6.3zM10.7 2.7c.6-.8 1.9-.3 1.9.7V11H4.8c-1 0-1.6-1.2-.9-2l6.8-6.3z"/></svg>' },
+          atlassian: { bg: "#0052CC", fg: "#ffffff", svg: '<svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M7.6 11.3c-.4-.5-1.1-.4-1.4.1L2.2 19.4c-.3.6.1 1.3.8 1.3h5.7c.4 0 .7-.2.9-.6 1.2-2.5.5-6.3-2-8.8zM11.6 3.5c-1.5 2.4-1.6 5.4-.3 8.1l3.6 7.3c.2.4.5.6.9.6h5.7c.7 0 1.1-.7.8-1.3L13 3.5c-.3-.6-1.1-.6-1.4 0z"/></svg>' },
+          cloudflare: { bg: "#F38020", fg: "#ffffff", svg: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M17.6 17.5H6.2a3.7 3.7 0 0 1-.4-7.4 5.5 5.5 0 0 1 10.6-1.4 3.8 3.8 0 0 1 1.2 8.8z"/></svg>' },
+          figma: { bg: "#1E1E1E", fg: "#ffffff", svg: '<svg viewBox="0 0 24 24" width="20" height="20"><circle cx="15" cy="12" r="3" fill="#1ABCFE"/><path d="M9 18a3 3 0 0 1 3-3h0v3a3 3 0 0 1-3 0z" fill="#0ACF83"/><path d="M12 3h3a3 3 0 0 1 0 6h-3V3z" fill="#FF7262"/><path d="M9 3h3v6H9a3 3 0 0 1 0-6z" fill="#F24E1E"/><path d="M9 9h3v6H9a3 3 0 0 1 0-6z" fill="#A259FF"/></svg>' },
+          sentry: { bg: "#362D59", fg: "#ffffff", svg: '<svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M13.2 4.3a1.4 1.4 0 0 0-2.4 0L8 9.1c3.2 1.8 5.3 5.2 5.4 9h-2.1c-.1-3-1.8-5.7-4.4-7.1l-1.4 2.4c1.9 1.1 3.1 3 3.2 5.3H4.6l4.6-8 1.5-2.6L12 5.8l6.9 12h-2.7c-.1-4.8-2.8-9.1-6.9-11.2l1.1-1.9c4.7 2.4 7.8 7.3 7.9 12.9h2.2c.6 0 1-.7.7-1.2L13.2 4.3z"/></svg>' },
+          intercom: { bg: "#1F8DED", fg: "#ffffff", svg: '<svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm2.5 4.5v5h1.4v-5H7.5zm2.7-1v7h1.4v-7h-1.4zm2.7 0v7h1.4v-7h-1.4zm2.7 1v5h1.4v-5h-1.4zm-8.6 7.3c1.5 1.1 3.2 1.7 5 1.7s3.5-.6 5-1.7l-.8-1.1c-1.2.9-2.7 1.4-4.2 1.4s-3-.5-4.2-1.4l-.8 1.1z"/></svg>' },
+        };
+
+        const makeBrandBadge = (c) => {
+          const box = el("div");
+          const brand = BRAND_LOGOS[c.id];
+          box.style.cssText = `width:38px;height:38px;min-width:38px;border-radius:10px;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;overflow:hidden;font-weight:700;font-size:14px;background:${brand ? brand.bg : "var(--surface-2, #f1f5f9)"};color:${brand ? brand.fg : "var(--ink)"};`;
+          if (brand) {
+            box.innerHTML = brand.svg;
+          } else {
+            box.textContent = (c.name || c.id || "?").slice(0, 2).toUpperCase();
+          }
+          return box;
+        };
+
+        const oauthHeader = el("h3", "", "One-Tap OAuth Connectors");
+        const oauthSub = el("div", "muted", "Official OAuth 2.1 + PKCE sign-in — no API keys required. Tokens stay inside Android Keystore Vault.");
+        oauthSub.style.cssText = "font-size:12px;margin:-4px 0 10px;";
+        const oauthWrap = el("div", "oauth-connectors-hub");
+        oauthWrap.style.cssText = "display:flex;flex-direction:column;gap:10px;margin-bottom:22px;";
+        oauthWrap.append(el("div", "card empty", "Loading connectors…"));
+        pane.append(oauthHeader, oauthSub, oauthWrap);
+
+        let oauthList = [];
+        let oauthCat = "All";
+        let oauthPoll = null;
+        let showCustomOauthForm = false;
+
+        const stopOauthPoll = () => {
+          if (oauthPoll) { clearInterval(oauthPoll); oauthPoll = null; }
+        };
+
+        const fetchOauthList = async () => {
+          try {
+            const res = await api("/api/oauth-mcp/list");
+            oauthList = res.connectors || [];
+            renderOauth();
+          } catch (err) {
+            if (alive() && pane.dataset.tab === "mcp") oauthWrap.replaceChildren(el("div", "card empty", err.message));
+          }
+        };
+
+        const onOauthCallback = (ev) => {
+          if (!alive() || pane.dataset.tab !== "mcp") return;
+          if (ev?.detail?.source === "mcp_oauth") {
+            stopOauthPoll();
+            toast("Sign-in complete — refreshing connector…");
+            fetchOauthList();
+          }
+        };
+        window.addEventListener("freedroid:auth-callback", onOauthCallback);
+        const onOauthVis = () => {
+          if (!document.hidden && oauthPoll && alive() && pane.dataset.tab === "mcp") {
+            fetchOauthList();
+          }
+        };
+        document.addEventListener("visibilitychange", onOauthVis);
+
+        const beginOauthFlow = async (cid, displayName, customUrl = "") => {
+          const payload = { id: cid };
+          if (customUrl) payload.url = customUrl;
+          if (displayName) payload.name = displayName;
+          const res = await api("/api/oauth-mcp/connect", payload);
+          if (res.auth_url) {
+            window.open(res.auth_url, "_blank", "noopener,noreferrer");
+            toast(`Sign in to ${displayName || cid} in browser`);
+            stopOauthPoll();
+            let ticks = 0;
+            oauthPoll = setInterval(async () => {
+              ticks += 1;
+              if (ticks > 90) { stopOauthPoll(); return; }
+              try {
+                const st = await api(`/api/oauth-mcp/status?id=${encodeURIComponent(cid)}`);
+                if (st.status === "connected") {
+                  stopOauthPoll();
+                  toast(`${displayName || cid} connected!`);
+                  fetchOauthList();
+                } else if (st.status === "error") {
+                  stopOauthPoll();
+                  toast(`Connection failed: ${st.error || "cancelled"}`);
+                  fetchOauthList();
+                }
+              } catch (_) {}
+            }, 2000);
+          }
+        };
+
+        const renderOauth = () => {
+          if (!alive() || pane.dataset.tab !== "mcp") {
+            stopOauthPoll();
+            window.removeEventListener("freedroid:auth-callback", onOauthCallback);
+            document.removeEventListener("visibilitychange", onOauthVis);
+            return;
+          }
+          oauthWrap.replaceChildren();
+
+          const connectedCount = oauthList.filter((c) => c.connected).length;
+          const cats = [
+            ["All", "All"],
+            ["Connected", `Connected (${connectedCount})`],
+            ["Code & Cloud", "Code & Cloud"],
+            ["Workspace & Design", "Workspace & Design"],
+          ];
+          const bar = el("div");
+          bar.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:space-between;";
+          const pills = el("div");
+          pills.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
+          for (const [key, label] of cats) {
+            const b = el("button", key === oauthCat ? "btn ink" : "btn", label);
+            b.type = "button";
+            b.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
+            b.addEventListener("click", () => { oauthCat = key; renderOauth(); });
+            pills.append(b);
+          }
+          const addUrlBtn = el("button", "btn", showCustomOauthForm ? "Close" : "+ Custom URL");
+          addUrlBtn.type = "button";
+          addUrlBtn.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
+          addUrlBtn.addEventListener("click", () => { showCustomOauthForm = !showCustomOauthForm; renderOauth(); });
+          bar.append(pills, addUrlBtn);
+          oauthWrap.append(bar);
+
+          if (showCustomOauthForm) {
+            const cCard = el("div", "card");
+            cCard.style.cssText = "padding:12px 14px;display:flex;flex-direction:column;gap:8px;";
+            const cTitle = el("strong", "", "Connect any OAuth 2.1 remote MCP server");
+            cTitle.style.fontSize = "13px";
+            const nameInp = el("input");
+            nameInp.placeholder = "Name (e.g. stripe, paypal, my-app)";
+            const urlInp = el("input");
+            urlInp.placeholder = "https://mcp.example.com/mcp";
+            const goBtn = el("button", "btn ink", "Sign in with OAuth");
+            goBtn.type = "button";
+            goBtn.addEventListener("click", async () => {
+              const nm = nameInp.value.trim();
+              const u = urlInp.value.trim();
+              if (!nm || !u) { toast("Enter both a name and an https:// MCP URL"); return; }
+              const cid = nm.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "custom";
+              goBtn.disabled = true;
+              goBtn.textContent = "Discovering OAuth…";
+              try {
+                await beginOauthFlow(cid, nm, u);
+                showCustomOauthForm = false;
+                renderOauth();
+              } catch (err) {
+                toast(err.message);
+                goBtn.disabled = false;
+                goBtn.textContent = "Sign in with OAuth";
+              }
+            });
+            cCard.append(cTitle, nameInp, urlInp, goBtn);
+            oauthWrap.append(cCard);
+          }
+
+          const filtered = oauthList.filter((c) => {
+            if (oauthCat === "Connected") return c.connected;
+            if (oauthCat === "All") return true;
+            return c.category === oauthCat;
+          });
+
+          if (!filtered.length) {
+            oauthWrap.append(el("div", "card empty", oauthCat === "Connected"
+              ? "No OAuth connectors connected yet. Tap Connect on any app to sign in."
+              : "No connectors in this category."));
+          }
+
+          for (const c of filtered) {
+            const card = el("div", "card");
+            card.style.cssText = "padding:12px 14px;display:flex;flex-direction:column;gap:8px;";
+
+            const row = el("div");
+            row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;";
+
+            const left = el("div");
+            left.style.cssText = "display:flex;align-items:center;gap:10px;min-width:0;flex:1;";
+            left.append(makeBrandBadge(c));
+
+            const info = el("div");
+            info.style.cssText = "min-width:0;flex:1;";
+            const titleRow = el("div");
+            titleRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+            const nm = el("strong", "", c.name);
+            nm.style.fontSize = "14px";
+            titleRow.append(nm);
+            if (c.connected) {
+              const st = el("span", "", c.enabled ? "Connected" : "Paused");
+              st.style.cssText = c.enabled
+                ? "font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(16,185,129,0.14);color:#059669;font-weight:600;"
+                : "font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(245,158,11,0.14);color:#d97706;font-weight:600;";
+              titleRow.append(st);
+            } else {
+              const pill = el("span", "muted", "OAuth 2.1");
+              pill.style.cssText = "font-size:11px;padding:1px 7px;border:1px solid var(--line);border-radius:999px;";
+              titleRow.append(pill);
+            }
+            const desc = el("div", "muted", c.description || c.url);
+            desc.style.cssText = "font-size:12px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;";
+            info.append(titleRow, desc);
+            left.append(info);
+
+            const btns = el("div");
+            btns.style.cssText = "display:flex;gap:6px;align-items:center;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;";
+            if (c.connected) {
+              const testBtn = el("button", "btn", "Test");
+              testBtn.type = "button";
+              testBtn.style.cssText = "padding:5px 10px;font-size:12px;min-height:auto;";
+              testBtn.addEventListener("click", async () => {
+                testBtn.disabled = true;
+                testBtn.textContent = "Checking…";
+                try {
+                  const res = await api("/api/oauth-mcp/test", { id: c.id });
+                  toast(res.detail || "Connected");
+                } catch (err) { toast(err.message); }
+                testBtn.disabled = false;
+                testBtn.textContent = "Test";
+              });
+              const togBtn = el("button", "btn", c.enabled ? "Pause" : "Enable");
+              togBtn.type = "button";
+              togBtn.style.cssText = "padding:5px 10px;font-size:12px;min-height:auto;";
+              togBtn.addEventListener("click", async () => {
+                togBtn.disabled = true;
+                try {
+                  await api("/api/oauth-mcp/toggle", { id: c.id, enabled: !c.enabled });
+                  toast(`${c.name} ${c.enabled ? "paused" : "enabled"}`);
+                  fetchOauthList();
+                } catch (err) { toast(err.message); togBtn.disabled = false; }
+              });
+              const discBtn = el("button", "btn", "Disconnect");
+              discBtn.type = "button";
+              discBtn.style.cssText = "padding:5px 10px;font-size:12px;min-height:auto;";
+              discBtn.addEventListener("click", async () => {
+                discBtn.disabled = true;
+                try {
+                  await api("/api/oauth-mcp/disconnect", { id: c.id });
+                  toast(`${c.name} disconnected`);
+                  fetchOauthList();
+                } catch (err) { toast(err.message); discBtn.disabled = false; }
+              });
+              btns.append(testBtn, togBtn, discBtn);
+            } else {
+              const connBtn = el("button", "btn ink", "Connect");
+              connBtn.type = "button";
+              connBtn.style.cssText = "padding:6px 13px;font-size:12px;min-height:auto;";
+              connBtn.addEventListener("click", async () => {
+                connBtn.disabled = true;
+                connBtn.textContent = "Opening…";
+                try {
+                  await beginOauthFlow(c.id, c.name);
+                } catch (err) {
+                  toast(err.message);
+                } finally {
+                  connBtn.disabled = false;
+                  connBtn.textContent = "Connect";
+                }
+              });
+              btns.append(connBtn);
+            }
+
+            row.append(left, btns);
+            card.append(row);
+            oauthWrap.append(card);
+          }
+        };
+
+        fetchOauthList();
+
+        const compDetails = document.createElement("details");
+        compDetails.style.cssText = "margin-bottom:22px;border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:var(--surface);";
+        const compSum = document.createElement("summary");
+        compSum.style.cssText = "cursor:pointer;font-weight:600;font-size:14px;list-style:none;display:flex;align-items:center;justify-content:space-between;";
+        compSum.innerHTML = '<span>Composio (1,000+ Apps · Optional)</span><span style="font-size:12px;font-weight:400;opacity:0.7;">Gmail, Drive &amp; more ▾</span>';
         const hubWrap = el("div", "connectors-hub");
-        hubWrap.style.cssText = "display:flex;flex-direction:column;gap:12px;margin-bottom:22px;";
+        hubWrap.style.cssText = "display:flex;flex-direction:column;gap:12px;margin-top:12px;";
         hubWrap.append(el("div", "card empty", "Loading Composio…"));
-        pane.append(hubHeader, hubWrap);
+        compDetails.append(compSum, hubWrap);
+        pane.append(compDetails);
 
         let statusData = null;
         let toolkitsData = [];
@@ -6247,6 +6527,7 @@ async function openSettings(tab = null, adding = null) {
 
         api("/api/composio/status").then((st) => {
           statusData = st;
+          if (st.configured) compDetails.open = true;
           renderComposio();
           if (st.configured) fetchApps("");
         }).catch((err) => {
