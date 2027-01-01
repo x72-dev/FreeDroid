@@ -49,8 +49,19 @@ class RuntimeBootstrapper(private val context: Context) {
         try {
             val etc = File(rootfsDir, "etc").apply { mkdirs() }
             val resolv = File(etc, "resolv.conf")
-            if (!resolv.isFile || resolv.length() == 0L) {
-                resolv.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+            val dnsText = buildString {
+                appendLine("nameserver 1.1.1.1")
+                appendLine("nameserver 8.8.8.8")
+                appendLine("nameserver 2606:4700:4700::1111")
+                appendLine("nameserver 2001:4860:4860::8888")
+                appendLine("options ndots:0")
+            }
+            if (!resolv.isFile || !resolv.readText().contains("2606:4700:4700::1111")) {
+                resolv.writeText(dnsText)
+            }
+            val hosts = File(etc, "hosts")
+            if (!hosts.isFile || hosts.length() == 0L) {
+                hosts.writeText("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n")
             }
         } catch (_: Exception) {}
     }

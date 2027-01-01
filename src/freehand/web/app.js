@@ -889,6 +889,7 @@ function addTool(name, args) {
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
   else if (name === "web_search") cmd.textContent = `Web search · ${String(args.query ?? "")}`;
   else if (name === "web_fetch") cmd.textContent = `Web fetch · ${String(args.url ?? "")}`;
+  else if (name === "connector") cmd.textContent = `Connector · ${String(args.name ?? "")}.${String(args.action ?? "")}`;
   else cmd.textContent = `${name} ${JSON.stringify(args)}`;
   const status = el("span", "status", "running");
   summary.append(cmd, status);
@@ -4387,7 +4388,7 @@ const COMMANDS = [
   ["/archive", "archive this session (search still finds it)",
    () => (view.session ? flagSession(view.session, "archived", !view.state.archived)
      : toast("there is no session yet"))],
-  ["/mcp", "MCP servers", () => openSettings("mcp")],
+  ["/mcp", "Connectors & MCP", () => openSettings("mcp")],
   ["/skills", "the skills a session here is told about", () => openSettings("skills")],
   ["/login", "sign in, or add an API key", () => openSettings("account")],
   ["/settings", "theme, notifications and the rest", () => openSettings("defaults")],
@@ -5539,7 +5540,7 @@ const showContext = guard(async () => {
 
 // ---- settings -----------------------------------------------------------------------------------------------------
 const TABS = [["defaults", "General"], ["appearance", "Appearance"],
-              ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"], ["extensions", "Extensions"],
+              ["account", "Models"], ["context", "Context"], ["mcp", "Connectors"], ["skills", "Skills"], ["extensions", "Extensions"],
               ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
 const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "FreeDroid" };
 // what each page is for, under its title: one line, in the person's terms
@@ -5548,7 +5549,7 @@ const SETTINGS_HEADS = {
   appearance: ["Appearance", "Theme, type and spacing. The theme follows you to every window."],
   account: ["Models", "The model new conversations use, and how FreeDroid reaches it. Open conversations keep theirs."],
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
-  mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
+  mcp: ["Connectors", "Connect external apps & services (stored in Keystore Vault) alongside custom MCP servers."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
   extensions: ["Extensions", "Opt-in capabilities and downloadable tool packs. Turn on what you need—everything stays off by default."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
@@ -5835,7 +5836,182 @@ async function openSettings(tab = null, adding = null) {
         window.freehandWorkbench?.render("limits", limits);
       },
       mcp() {
-        pane.append(el("h3", "", "Servers"));
+        const hubHeader = el("h3", "", "Built-in Connectors");
+        const hubWrap = el("div", "connectors-hub");
+        hubWrap.style.cssText = "display:flex;flex-direction:column;gap:10px;margin-bottom:20px;";
+        hubWrap.append(el("div", "card empty", "Loading connectors…"));
+        pane.append(hubHeader, hubWrap);
+
+        let activeCat = "All";
+        let openEditorId = null;
+
+        const renderHub = (list) => {
+          if (!alive() || pane.dataset.tab !== "mcp") return;
+          hubWrap.replaceChildren();
+
+          const cats = ["All", "Connected", "Code & Cloud", "Productivity", "Data & Commerce"];
+          const filterBar = el("div");
+          filterBar.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px;";
+          for (const cat of cats) {
+            const b = el("button", cat === activeCat ? "btn ink" : "btn", cat);
+            b.type = "button";
+            b.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
+            b.addEventListener("click", () => { activeCat = cat; renderHub(list); });
+            filterBar.append(b);
+          }
+          hubWrap.append(filterBar);
+
+          const filtered = list.filter((c) => {
+            if (activeCat === "All") return true;
+            if (activeCat === "Connected") return c.configured && c.enabled;
+            return c.category === activeCat;
+          });
+          if (!filtered.length) {
+            hubWrap.append(el("div", "card empty", activeCat === "Connected" ? "No connectors enabled yet. Tap Configure on any app below." : "No connectors in this category."));
+          }
+
+          for (const c of filtered) {
+            const box = el("div", "ext-item-card");
+            box.style.cssText = "padding:12px 14px;border:1px solid var(--line, rgba(128,128,128,.24));border-radius:14px;display:flex;flex-direction:column;gap:8px;";
+
+            const top = el("div");
+            top.style.cssText = "display:flex;justify-content:space-between;align-items:flex-start;gap:10px;";
+            const titleWrap = el("div");
+            const titleRow = el("div");
+            titleRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+            titleRow.append(el("b", "", c.name));
+            const badgeText = c.configured ? (c.enabled ? "Connected ✓" : "Saved · Off") : c.category;
+            titleRow.append(el("span", "pill", badgeText));
+            const desc = el("div", "", c.description);
+            desc.style.cssText = "font-size:12.5px;opacity:.8;margin-top:3px;line-height:1.35;";
+            titleWrap.append(titleRow, desc);
+
+            const ctrlRow = el("div");
+            ctrlRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
+            if (c.configured) {
+              const toggleBtn = el("button", "btn", c.enabled ? "Disable" : "Enable");
+              toggleBtn.type = "button";
+              toggleBtn.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
+              toggleBtn.addEventListener("click", async () => {
+                toggleBtn.disabled = true;
+                try {
+                  const res = await api("/api/connectors/toggle", { id: c.id, enabled: !c.enabled });
+                  const idx = list.findIndex((x) => x.id === c.id);
+                  if (idx >= 0) list[idx] = res.connector;
+                  toast(`${c.name} ${res.connector.enabled ? "enabled" : "disabled"}`);
+                  renderHub(list);
+                } catch (err) { toast(err.message); toggleBtn.disabled = false; }
+              });
+              ctrlRow.append(toggleBtn);
+            }
+            const cfgBtn = el("button", c.configured ? "btn" : "btn ink", openEditorId === c.id ? "Close" : (c.configured ? "Edit" : "Configure"));
+            cfgBtn.type = "button";
+            cfgBtn.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
+            cfgBtn.addEventListener("click", () => {
+              openEditorId = openEditorId === c.id ? null : c.id;
+              renderHub(list);
+            });
+            ctrlRow.append(cfgBtn);
+            top.append(titleWrap, ctrlRow);
+            box.append(top);
+
+            if (c.last_test?.detail) {
+              const statusLine = el("div", "", `${c.last_test.ok ? "✓" : "⚠"} ${c.last_test.detail}`);
+              statusLine.style.cssText = `font-size:12px;opacity:.85;color:${c.last_test.ok ? "var(--ok, #22c55e)" : "var(--bad, #ef4444)"};`;
+              box.append(statusLine);
+            }
+
+            if (openEditorId === c.id) {
+              const form = el("form");
+              form.style.cssText = "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--line, rgba(128,128,128,.2));";
+              const inputs = {};
+              for (const f of c.fields) {
+                const lbl = el("label", "wb-field");
+                const cap = el("span", "", f.label + (f.secret && f.has_value ? ` (saved: ${f.masked})` : ""));
+                const inp = el("input");
+                inp.type = f.secret ? "password" : "text";
+                inp.placeholder = f.secret && f.has_value ? "Leave blank to keep saved secret" : (f.placeholder || "");
+                inp.value = f.secret ? "" : (f.value || "");
+                inp.spellcheck = false;
+                inp.autocomplete = "off";
+                inputs[f.key] = inp;
+                lbl.append(cap, inp);
+                form.append(lbl);
+              }
+              const actLine = el("div", "", `Model actions: ${c.actions.join(", ")}`);
+              actLine.style.cssText = "font-size:11.5px;opacity:.7;word-break:break-word;";
+              form.append(actLine);
+
+              const btns = el("div");
+              btns.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center;";
+              const saveBtn = el("button", "btn ink", "Save & Enable");
+              saveBtn.type = "submit";
+              btns.append(saveBtn);
+
+              if (c.configured) {
+                const testBtn = el("button", "btn", "Test connection");
+                testBtn.type = "button";
+                testBtn.addEventListener("click", async () => {
+                  testBtn.disabled = true;
+                  testBtn.textContent = "Testing…";
+                  try {
+                    const res = await api("/api/connectors/test", { id: c.id });
+                    c.last_test = res.test;
+                    toast(res.test.ok ? res.test.detail : `Test failed: ${res.test.detail}`);
+                    renderHub(list);
+                  } catch (err) { toast(err.message); testBtn.disabled = false; testBtn.textContent = "Test connection"; }
+                });
+                const discBtn = el("button", "btn danger", "Disconnect");
+                discBtn.type = "button";
+                discBtn.addEventListener("click", async () => {
+                  discBtn.disabled = true;
+                  try {
+                    const res = await api("/api/connectors/disconnect", { id: c.id });
+                    const idx = list.findIndex((x) => x.id === c.id);
+                    if (idx >= 0) list[idx] = res.connector;
+                    openEditorId = null;
+                    toast(`${c.name} disconnected`);
+                    renderHub(list);
+                  } catch (err) { toast(err.message); discBtn.disabled = false; }
+                });
+                btns.append(testBtn, discBtn);
+              }
+              if (c.docs_url) {
+                const helpBtn = el("button", "btn", "Get token ↗");
+                helpBtn.type = "button";
+                helpBtn.addEventListener("click", () => {
+                  if (window.freehandDesktop?.openExternal) window.freehandDesktop.openExternal(c.docs_url);
+                  else window.open(c.docs_url, "_blank", "noopener");
+                });
+                btns.append(helpBtn);
+              }
+              form.append(btns);
+              form.addEventListener("submit", async (ev) => {
+                ev.preventDefault();
+                saveBtn.disabled = true;
+                try {
+                  const payload = {};
+                  for (const [k, inp] of Object.entries(inputs)) payload[k] = inp.value;
+                  const res = await api("/api/connectors/save", { id: c.id, fields: payload, enabled: true });
+                  const idx = list.findIndex((x) => x.id === c.id);
+                  if (idx >= 0) list[idx] = res.connector;
+                  toast(`${c.name} saved to Keystore Vault`);
+                  const testRes = await api("/api/connectors/test", { id: c.id }).catch(() => null);
+                  if (testRes?.test) list[idx].last_test = testRes.test;
+                  renderHub(list);
+                } catch (err) { toast(err.message); saveBtn.disabled = false; }
+              });
+              box.append(form);
+            }
+            hubWrap.append(box);
+          }
+        };
+
+        api("/api/connectors").then((res) => renderHub(res.connectors || [])).catch((err) => {
+          if (alive() && pane.dataset.tab === "mcp") hubWrap.replaceChildren(el("div", "card empty", err.message));
+        });
+
+        pane.append(el("h3", "", "Custom MCP Servers"));
         for (const server of data.mcp) {
           const tools = el("div", "tools");
           const check = el("button", "btn", "Check");

@@ -98,6 +98,37 @@ def proot_has_binary(name: str) -> bool:
     return bool(shutil.which(name))
 
 
+def ensure_proot_network(rootfs: str | Path) -> None:
+    """Ensure Alpine PRoot has IPv4+IPv6 DNS, /etc/hosts, and a synced TLS CA bundle for wide internet access."""
+    try:
+        root = Path(rootfs)
+        etc = root / "etc"
+        etc.mkdir(parents=True, exist_ok=True)
+        resolv = etc / "resolv.conf"
+        if not resolv.is_file() or "2606:4700:4700::1111" not in resolv.read_text(encoding="utf-8", errors="ignore"):
+            resolv.write_text(
+                "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
+                "nameserver 2606:4700:4700::1111\nnameserver 2001:4860:4860::8888\n"
+                "options ndots:0\n",
+                encoding="utf-8",
+            )
+        hosts = etc / "hosts"
+        if not hosts.is_file() or hosts.stat().st_size == 0:
+            hosts.write_text("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n", encoding="utf-8")
+        ca_dst = etc / "ssl" / "certs" / "ca-certificates.crt"
+        if not ca_dst.is_file() or ca_dst.stat().st_size < 1024:
+            try:
+                import certifi
+                ca_src = Path(certifi.where())
+                if ca_src.is_file():
+                    ca_dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(ca_src, ca_dst)
+            except Exception:
+                pass
+    except OSError:
+        pass
+
+
 def scrub_sandbox_env(
     env: dict[str, str],
     extra_excludes: Iterable[str] = (),
@@ -114,9 +145,17 @@ def scrub_sandbox_env(
     adv = advanced_terminal.is_advanced_terminal_enabled()
     if is_proot_configured():
         rootfs = os.environ["FREEHAND_PROOT_ROOTFS"].strip()
+        ensure_proot_network(rootfs)
         out["PATH"] = advanced_terminal.build_advanced_path(for_proot=True) if adv else ALPINE_PATH
         out["HOME"] = "/root"
         out["SHELL"] = advanced_terminal.preferred_proot_shell(rootfs, advanced=adv)
+        ca_guest = "/etc/ssl/certs/ca-certificates.crt"
+        if (Path(rootfs) / "etc" / "ssl" / "certs" / "ca-certificates.crt").is_file():
+            out["SSL_CERT_FILE"] = ca_guest
+            out["CURL_CA_BUNDLE"] = ca_guest
+            out["REQUESTS_CA_BUNDLE"] = ca_guest
+            out["GIT_SSL_CAINFO"] = ca_guest
+            out["NODE_EXTRA_CA_CERTS"] = ca_guest
         out.pop("LD_PRELOAD", None)
         out.pop("LD_LIBRARY_PATH", None)
     elif adv:

@@ -1189,6 +1189,13 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
+    try:
+        from freehand.runtime import connectors
+        conn_block = connectors.context_block()
+        if conn_block:
+            parts.append(conn_block)
+    except Exception:
+        pass
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 

@@ -355,6 +355,25 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
             "additionalProperties": False,
         },
     },
+    {
+        "type": "function",
+        "name": "connector",
+        "description": (
+            "Call a connected external service configured by the user in Settings -> Connectors "
+            "(github, google_workspace, notion, slack, linear, jira, vercel, supabase, postgres, shopify). "
+            "Check the <connectors> context block for enabled connectors and valid action names."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Connector ID (e.g. github, notion, slack, shopify, postgres)"},
+                "action": {"type": "string", "description": "Action name for that connector (e.g. list_issues, search, query)"},
+                "params": {"type": "object", "description": "Action-specific parameters object"},
+            },
+            "required": ["name", "action"],
+            "additionalProperties": False,
+        },
+    },
     ]
 
 
@@ -403,7 +422,7 @@ def image_part(data: bytes) -> dict[str, Any] | None:
             "detail": "auto"}
 
 
-REQUIRED_ARGS = {"bash": ("command",), "web_search": ("query",), "web_fetch": ("url",)}
+REQUIRED_ARGS = {"bash": ("command",), "web_search": ("query",), "web_fetch": ("url",), "connector": ("name", "action")}
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
@@ -1919,6 +1938,9 @@ class Agent:
                         elif name == "web_fetch":
                             from freehand.runtime import web_research
                             result = web_research.web_fetch(args["url"], args.get("max_chars", 18000))
+                        elif name == "connector":
+                            from freehand.runtime import connectors
+                            result = connectors.call_connector(args["name"], args["action"], args.get("params"))
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:

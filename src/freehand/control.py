@@ -62,6 +62,10 @@ def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] |
             return {"kind": "tool", "text": f"Searching web: {str(args.get('query') or '')[:120]}", **label}
         if tname == "web_fetch":
             return {"kind": "tool", "text": f"Reading {str(args.get('url') or '')[:120]}", **label}
+        if tname == "connector":
+            cname = str(args.get("name") or "")
+            act = str(args.get("action") or "")
+            return {"kind": "tool", "text": f"Connector: {cname}.{act}"[:120], **label}
         return {"kind": "tool", "text": tname, **label}
     if kind == "retry":
         return {"kind": "retrying", **label}

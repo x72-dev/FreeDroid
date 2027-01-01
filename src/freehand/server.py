@@ -1068,6 +1068,9 @@ class Handler(BaseHTTPRequestHandler):
             from freehand import updates
             force = str(query.get("force") or "").lower() in ("1", "true", "yes")
             self.json(updates.check_for_updates(force=force))
+        elif parts == ["api", "connectors"]:
+            from freehand.runtime import connectors
+            self.json({"connectors": connectors.list_connectors()})
         elif parts == ["api", "nedo", "status"]:
             from freehand.integrations import nedo_bridge
             self.json(nedo_bridge.nedo_status(hub.toolpacks.root))
@@ -1487,6 +1490,24 @@ class Handler(BaseHTTPRequestHandler):
             except auth.AuthError as exc:
                 raise ApiError(400, str(exc)) from None
             return connections.overview()
+        if len(parts) == 3 and parts[:2] == ["api", "connectors"]:
+            from freehand.runtime import connectors
+            op = parts[2]
+            cid = str(data.get("id") or "").strip().lower()
+            try:
+                if op == "save":
+                    fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
+                    enabled = data.get("enabled") if isinstance(data.get("enabled"), bool) else None
+                    return {"connector": connectors.save_connector(cid, fields, enabled=enabled)}
+                if op == "toggle":
+                    return {"connector": connectors.toggle_connector(cid, bool(data.get("enabled")))}
+                if op == "test":
+                    return {"test": connectors.test_connector(cid)}
+                if op == "disconnect":
+                    return {"connector": connectors.disconnect_connector(cid)}
+            except ValueError as exc:
+                raise ApiError(400, str(exc)) from None
+            raise ApiError(404, "Unknown connector action.")
         if parts == ["api", "mcp"]:
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}
