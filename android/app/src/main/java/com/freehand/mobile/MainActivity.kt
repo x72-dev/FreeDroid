@@ -490,6 +490,19 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val uri = intent.data
+        if (uri != null && uri.scheme == "freedroid" && uri.host == "auth-callback") {
+            val source = uri.getQueryParameter("source") ?: ""
+            val toolkit = uri.getQueryParameter("toolkit") ?: ""
+            val safeSource = source.replace(Regex("[^a-zA-Z0-9_-]"), "")
+            val safeToolkit = toolkit.replace(Regex("[^a-zA-Z0-9_-]"), "")
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('freedroid:auth-callback', {detail: {source: '$safeSource', toolkit: '$safeToolkit'}}));",
+                    null
+                )
+            }
+        }
     }
 
     override fun onResume() {

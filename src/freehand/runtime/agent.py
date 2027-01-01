@@ -357,20 +357,30 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
     },
     {
         "type": "function",
-        "name": "connector",
+        "name": "composio",
         "description": (
-            "Call a connected external service configured by the user in Settings -> Connectors "
-            "(github, google_workspace, notion, slack, linear, jira, vercel, supabase, postgres, shopify). "
-            "Check the <connectors> context block for enabled connectors and valid action names."
+            "Interact with the user's connected external apps via Composio (1,000+ OAuth apps: GitHub, Gmail, "
+            "Google Drive, Calendar, Notion, Slack, Linear, Jira, Vercel, Supabase, Shopify, etc.). "
+            "Use action='list_connected' to inspect active connections, 'search_tools' to find tool slugs, "
+            "'get_tool' to inspect a tool's input schema, 'execute' to run a tool_slug with arguments, "
+            "or 'connect_link' to generate an official OAuth link for a new app."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Connector ID (e.g. github, notion, slack, shopify, postgres)"},
-                "action": {"type": "string", "description": "Action name for that connector (e.g. list_issues, search, query)"},
-                "params": {"type": "object", "description": "Action-specific parameters object"},
+                "action": {
+                    "type": "string",
+                    "enum": ["list_connected", "search_tools", "get_tool", "execute", "connect_link"],
+                    "description": "Operation to perform via Composio",
+                },
+                "toolkit_slug": {"type": "string", "description": "App slug (e.g. github, gmail, notion, slack, linear, shopify)"},
+                "tool_slug": {"type": "string", "description": "Exact Composio tool slug (e.g. GITHUB_LIST_REPOSITORIES, GMAIL_FETCH_EMAILS)"},
+                "search": {"type": "string", "description": "Search keywords when using action='search_tools'"},
+                "arguments": {"type": "object", "description": "Structured arguments for action='execute'"},
+                "connected_account_id": {"type": "string", "description": "Optional specific connected account ID"},
+                "limit": {"type": "integer", "description": "Max tools to return for search_tools (default 20)"},
             },
-            "required": ["name", "action"],
+            "required": ["action"],
             "additionalProperties": False,
         },
     },
@@ -422,7 +432,7 @@ def image_part(data: bytes) -> dict[str, Any] | None:
             "detail": "auto"}
 
 
-REQUIRED_ARGS = {"bash": ("command",), "web_search": ("query",), "web_fetch": ("url",), "connector": ("name", "action")}
+REQUIRED_ARGS = {"bash": ("command",), "web_search": ("query",), "web_fetch": ("url",), "composio": ("action",)}
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
@@ -1938,9 +1948,17 @@ class Agent:
                         elif name == "web_fetch":
                             from freehand.runtime import web_research
                             result = web_research.web_fetch(args["url"], args.get("max_chars", 18000))
-                        elif name == "connector":
+                        elif name == "composio":
                             from freehand.runtime import connectors
-                            result = connectors.call_connector(args["name"], args["action"], args.get("params"))
+                            result = connectors.call_composio(
+                                args["action"],
+                                toolkit_slug=str(args.get("toolkit_slug") or ""),
+                                tool_slug=str(args.get("tool_slug") or ""),
+                                search=str(args.get("search") or ""),
+                                arguments=args.get("arguments") if isinstance(args.get("arguments"), dict) else None,
+                                connected_account_id=str(args.get("connected_account_id") or ""),
+                                limit=int(args.get("limit") or 20),
+                            )
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:

@@ -5549,7 +5549,7 @@ const SETTINGS_HEADS = {
   appearance: ["Appearance", "Theme, type and spacing. The theme follows you to every window."],
   account: ["Models", "The model new conversations use, and how FreeDroid reaches it. Open conversations keep theirs."],
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
-  mcp: ["Connectors", "Connect external apps & services (stored in Keystore Vault) alongside custom MCP servers."],
+  mcp: ["Connectors", "Connect 1,000+ apps with official OAuth via Composio (single Keystore Vault key) alongside custom MCP servers."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
   extensions: ["Extensions", "Opt-in capabilities and downloadable tool packs. Turn on what you need—everything stays off by default."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
@@ -5836,178 +5836,420 @@ async function openSettings(tab = null, adding = null) {
         window.freehandWorkbench?.render("limits", limits);
       },
       mcp() {
-        const hubHeader = el("h3", "", "Built-in Connectors");
+        const hubHeader = el("h3", "", "Composio Connectors");
         const hubWrap = el("div", "connectors-hub");
-        hubWrap.style.cssText = "display:flex;flex-direction:column;gap:10px;margin-bottom:20px;";
-        hubWrap.append(el("div", "card empty", "Loading connectors…"));
+        hubWrap.style.cssText = "display:flex;flex-direction:column;gap:12px;margin-bottom:22px;";
+        hubWrap.append(el("div", "card empty", "Loading Composio…"));
         pane.append(hubHeader, hubWrap);
 
-        let activeCat = "All";
-        let openEditorId = null;
+        let statusData = null;
+        let toolkitsData = [];
+        let activeFilter = "All";
+        let searchQuery = "";
+        let showKeyEditor = false;
+        let searchTimer = null;
+        let pollTimer = null;
+        let loadingApps = false;
+        let appsError = "";
 
-        const renderHub = (list) => {
-          if (!alive() || pane.dataset.tab !== "mcp") return;
-          hubWrap.replaceChildren();
+        const stopPoll = () => {
+          if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        };
 
-          const cats = ["All", "Connected", "Code & Cloud", "Productivity", "Data & Commerce"];
-          const filterBar = el("div");
-          filterBar.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px;";
-          for (const cat of cats) {
-            const b = el("button", cat === activeCat ? "btn ink" : "btn", cat);
-            b.type = "button";
-            b.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
-            b.addEventListener("click", () => { activeCat = cat; renderHub(list); });
-            filterBar.append(b);
+        const makeLogoBox = (name, logoUrl) => {
+          const box = el("div");
+          box.style.cssText = "width:38px;height:38px;min-width:38px;border-radius:10px;border:1px solid var(--line);background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;font-weight:700;font-size:15px;color:#111;";
+          const fallback = () => {
+            box.replaceChildren();
+            box.style.background = "var(--surface-2, #f1f5f9)";
+            box.style.color = "var(--ink)";
+            box.textContent = (name || "?").slice(0, 2).toUpperCase();
+          };
+          if (logoUrl) {
+            const img = document.createElement("img");
+            img.src = logoUrl;
+            img.alt = name || "";
+            img.loading = "lazy";
+            img.referrerPolicy = "no-referrer";
+            img.style.cssText = "width:26px;height:26px;object-fit:contain;display:block;";
+            img.onerror = fallback;
+            box.append(img);
+          } else {
+            fallback();
           }
-          hubWrap.append(filterBar);
+          return box;
+        };
 
-          const filtered = list.filter((c) => {
-            if (activeCat === "All") return true;
-            if (activeCat === "Connected") return c.configured && c.enabled;
-            return c.category === activeCat;
-          });
-          if (!filtered.length) {
-            hubWrap.append(el("div", "card empty", activeCat === "Connected" ? "No connectors enabled yet. Tap Configure on any app below." : "No connectors in this category."));
-          }
-
-          for (const c of filtered) {
-            const box = el("div", "ext-item-card");
-            box.style.cssText = "padding:12px 14px;border:1px solid var(--line, rgba(128,128,128,.24));border-radius:14px;display:flex;flex-direction:column;gap:8px;";
-
-            const top = el("div");
-            top.style.cssText = "display:flex;justify-content:space-between;align-items:flex-start;gap:10px;";
-            const titleWrap = el("div");
-            const titleRow = el("div");
-            titleRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
-            titleRow.append(el("b", "", c.name));
-            const badgeText = c.configured ? (c.enabled ? "Connected ✓" : "Saved · Off") : c.category;
-            titleRow.append(el("span", "pill", badgeText));
-            const desc = el("div", "", c.description);
-            desc.style.cssText = "font-size:12.5px;opacity:.8;margin-top:3px;line-height:1.35;";
-            titleWrap.append(titleRow, desc);
-
-            const ctrlRow = el("div");
-            ctrlRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;";
-            if (c.configured) {
-              const toggleBtn = el("button", "btn", c.enabled ? "Disable" : "Enable");
-              toggleBtn.type = "button";
-              toggleBtn.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
-              toggleBtn.addEventListener("click", async () => {
-                toggleBtn.disabled = true;
-                try {
-                  const res = await api("/api/connectors/toggle", { id: c.id, enabled: !c.enabled });
-                  const idx = list.findIndex((x) => x.id === c.id);
-                  if (idx >= 0) list[idx] = res.connector;
-                  toast(`${c.name} ${res.connector.enabled ? "enabled" : "disabled"}`);
-                  renderHub(list);
-                } catch (err) { toast(err.message); toggleBtn.disabled = false; }
-              });
-              ctrlRow.append(toggleBtn);
-            }
-            const cfgBtn = el("button", c.configured ? "btn" : "btn ink", openEditorId === c.id ? "Close" : (c.configured ? "Edit" : "Configure"));
-            cfgBtn.type = "button";
-            cfgBtn.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
-            cfgBtn.addEventListener("click", () => {
-              openEditorId = openEditorId === c.id ? null : c.id;
-              renderHub(list);
-            });
-            ctrlRow.append(cfgBtn);
-            top.append(titleWrap, ctrlRow);
-            box.append(top);
-
-            if (c.last_test?.detail) {
-              const statusLine = el("div", "", `${c.last_test.ok ? "✓" : "⚠"} ${c.last_test.detail}`);
-              statusLine.style.cssText = `font-size:12px;opacity:.85;color:${c.last_test.ok ? "var(--ok, #22c55e)" : "var(--bad, #ef4444)"};`;
-              box.append(statusLine);
-            }
-
-            if (openEditorId === c.id) {
-              const form = el("form");
-              form.style.cssText = "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--line, rgba(128,128,128,.2));";
-              const inputs = {};
-              for (const f of c.fields) {
-                const lbl = el("label", "wb-field");
-                const cap = el("span", "", f.label + (f.secret && f.has_value ? ` (saved: ${f.masked})` : ""));
-                const inp = el("input");
-                inp.type = f.secret ? "password" : "text";
-                inp.placeholder = f.secret && f.has_value ? "Leave blank to keep saved secret" : (f.placeholder || "");
-                inp.value = f.secret ? "" : (f.value || "");
-                inp.spellcheck = false;
-                inp.autocomplete = "off";
-                inputs[f.key] = inp;
-                lbl.append(cap, inp);
-                form.append(lbl);
-              }
-              const actLine = el("div", "", `Model actions: ${c.actions.join(", ")}`);
-              actLine.style.cssText = "font-size:11.5px;opacity:.7;word-break:break-word;";
-              form.append(actLine);
-
-              const btns = el("div");
-              btns.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center;";
-              const saveBtn = el("button", "btn ink", "Save & Enable");
-              saveBtn.type = "submit";
-              btns.append(saveBtn);
-
-              if (c.configured) {
-                const testBtn = el("button", "btn", "Test connection");
-                testBtn.type = "button";
-                testBtn.addEventListener("click", async () => {
-                  testBtn.disabled = true;
-                  testBtn.textContent = "Testing…";
-                  try {
-                    const res = await api("/api/connectors/test", { id: c.id });
-                    c.last_test = res.test;
-                    toast(res.test.ok ? res.test.detail : `Test failed: ${res.test.detail}`);
-                    renderHub(list);
-                  } catch (err) { toast(err.message); testBtn.disabled = false; testBtn.textContent = "Test connection"; }
-                });
-                const discBtn = el("button", "btn danger", "Disconnect");
-                discBtn.type = "button";
-                discBtn.addEventListener("click", async () => {
-                  discBtn.disabled = true;
-                  try {
-                    const res = await api("/api/connectors/disconnect", { id: c.id });
-                    const idx = list.findIndex((x) => x.id === c.id);
-                    if (idx >= 0) list[idx] = res.connector;
-                    openEditorId = null;
-                    toast(`${c.name} disconnected`);
-                    renderHub(list);
-                  } catch (err) { toast(err.message); discBtn.disabled = false; }
-                });
-                btns.append(testBtn, discBtn);
-              }
-              if (c.docs_url) {
-                const helpBtn = el("button", "btn", "Get token ↗");
-                helpBtn.type = "button";
-                helpBtn.addEventListener("click", () => {
-                  if (window.freehandDesktop?.openExternal) window.freehandDesktop.openExternal(c.docs_url);
-                  else window.open(c.docs_url, "_blank", "noopener");
-                });
-                btns.append(helpBtn);
-              }
-              form.append(btns);
-              form.addEventListener("submit", async (ev) => {
-                ev.preventDefault();
-                saveBtn.disabled = true;
-                try {
-                  const payload = {};
-                  for (const [k, inp] of Object.entries(inputs)) payload[k] = inp.value;
-                  const res = await api("/api/connectors/save", { id: c.id, fields: payload, enabled: true });
-                  const idx = list.findIndex((x) => x.id === c.id);
-                  if (idx >= 0) list[idx] = res.connector;
-                  toast(`${c.name} saved to Keystore Vault`);
-                  const testRes = await api("/api/connectors/test", { id: c.id }).catch(() => null);
-                  if (testRes?.test) list[idx].last_test = testRes.test;
-                  renderHub(list);
-                } catch (err) { toast(err.message); saveBtn.disabled = false; }
-              });
-              box.append(form);
-            }
-            hubWrap.append(box);
+        const fetchApps = async (q = searchQuery) => {
+          if (!statusData?.configured) return;
+          loadingApps = true;
+          appsError = "";
+          renderComposio();
+          try {
+            const qs = new URLSearchParams({ limit: "60" });
+            if (q && q.trim()) qs.set("search", q.trim());
+            const res = await api(`/api/composio/toolkits?${qs.toString()}`);
+            toolkitsData = res.toolkits || [];
+            appsError = res.error || "";
+          } catch (err) {
+            appsError = err.message || "Could not load Composio apps.";
+          } finally {
+            loadingApps = false;
+            renderComposio();
           }
         };
 
-        api("/api/connectors").then((res) => renderHub(res.connectors || [])).catch((err) => {
+        const refreshAccounts = async () => {
+          if (!alive() || pane.dataset.tab !== "mcp" || !statusData?.configured) {
+            stopPoll();
+            return;
+          }
+          try {
+            await fetchApps(searchQuery);
+          } catch (_) {}
+        };
+
+        const onAuthReturn = () => {
+          if (!alive() || pane.dataset.tab !== "mcp") return;
+          stopPoll();
+          toast("Checking updated connection…");
+          refreshAccounts();
+        };
+        window.addEventListener("freedroid:auth-callback", onAuthReturn);
+        const onVis = () => {
+          if (!document.hidden && pollTimer && alive() && pane.dataset.tab === "mcp") {
+            refreshAccounts();
+          }
+        };
+        document.addEventListener("visibilitychange", onVis);
+
+        const renderComposio = () => {
+          if (!alive() || pane.dataset.tab !== "mcp") {
+            stopPoll();
+            window.removeEventListener("freedroid:auth-callback", onAuthReturn);
+            document.removeEventListener("visibilitychange", onVis);
+            return;
+          }
+          hubWrap.replaceChildren();
+
+          // 1. Single Composio Master Card
+          const master = el("div", "card");
+          master.style.cssText = "padding:14px;display:flex;flex-direction:column;gap:10px;";
+
+          const head = el("div");
+          head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;";
+
+          const brand = el("div");
+          brand.style.cssText = "display:flex;align-items:center;gap:10px;";
+          const cLogo = el("div");
+          cLogo.style.cssText = "width:38px;height:38px;min-width:38px;border-radius:10px;background:#111827;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;letter-spacing:-0.04em;";
+          cLogo.textContent = "C";
+          const titleCol = el("div");
+          const titleRow = el("div");
+          titleRow.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
+          const titleTxt = el("strong", "", "Composio");
+          titleTxt.style.fontSize = "15px";
+          titleRow.append(titleTxt);
+          const badge = el("span");
+          badge.style.cssText = "font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600;";
+          if (statusData?.configured && statusData?.enabled) {
+            badge.textContent = "Active";
+            badge.style.background = "rgba(16,185,129,0.14)";
+            badge.style.color = "#059669";
+          } else if (statusData?.configured) {
+            badge.textContent = "Paused";
+            badge.style.background = "rgba(245,158,11,0.14)";
+            badge.style.color = "#d97706";
+          } else {
+            badge.textContent = "Setup required";
+            badge.style.background = "var(--surface-2, rgba(0,0,0,0.06))";
+            badge.style.color = "var(--muted)";
+          }
+          titleRow.append(badge);
+          const subLine = el("div", "muted", statusData?.configured
+            ? `Key ${statusData.masked_key || "saved"} · Stored in Keystore Vault`
+            : "One API key unlocks 1,000+ apps with official OAuth sign-in.");
+          subLine.style.fontSize = "12px";
+          titleCol.append(titleRow, subLine);
+          brand.append(cLogo, titleCol);
+
+          const headBtns = el("div");
+          headBtns.style.cssText = "display:flex;gap:6px;align-items:center;flex-wrap:wrap;";
+          if (statusData?.configured) {
+            const togBtn = el("button", statusData.enabled ? "btn" : "btn ink", statusData.enabled ? "Disable" : "Enable");
+            togBtn.type = "button";
+            togBtn.style.cssText = "padding:5px 10px;font-size:12px;min-height:auto;";
+            togBtn.addEventListener("click", async () => {
+              togBtn.disabled = true;
+              try {
+                statusData = await api("/api/composio/config", { enabled: !statusData.enabled });
+                toast(statusData.enabled ? "Composio enabled" : "Composio paused");
+                renderComposio();
+              } catch (err) { toast(err.message); togBtn.disabled = false; }
+            });
+            const editBtn = el("button", "btn", showKeyEditor ? "Close" : "Settings");
+            editBtn.type = "button";
+            editBtn.style.cssText = "padding:5px 10px;font-size:12px;min-height:auto;";
+            editBtn.addEventListener("click", () => { showKeyEditor = !showKeyEditor; renderComposio(); });
+            headBtns.append(togBtn, editBtn);
+          }
+          head.append(brand, headBtns);
+          master.append(head);
+
+          if (!statusData?.configured || showKeyEditor) {
+            const form = el("div");
+            form.style.cssText = "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--line);";
+
+            const keyField = el("div", "field");
+            const keyLbl = el("label", "", "Composio API Key");
+            const keyInp = el("input");
+            keyInp.type = "password";
+            keyInp.autocomplete = "off";
+            keyInp.placeholder = statusData?.configured ? `Saved (${statusData.masked_key}) — leave blank to keep` : "ak_…";
+            keyField.append(keyLbl, keyInp);
+
+            const uidField = el("div", "field");
+            const uidLbl = el("label", "", "User ID (optional)");
+            const uidInp = el("input");
+            uidInp.type = "text";
+            uidInp.value = statusData?.user_id || "";
+            uidInp.placeholder = "freedroid-user";
+            uidField.append(uidLbl, uidInp);
+
+            const actRow = el("div");
+            actRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:2px;";
+
+            const saveBtn = el("button", "btn ink", statusData?.configured ? "Save changes" : "Save & Connect");
+            saveBtn.type = "button";
+            saveBtn.addEventListener("click", async () => {
+              if (!statusData?.configured && !keyInp.value.trim()) {
+                toast("Paste your Composio API key first");
+                return;
+              }
+              saveBtn.disabled = true;
+              saveBtn.textContent = "Verifying…";
+              try {
+                const payload = { user_id: uidInp.value.trim(), enabled: true };
+                if (keyInp.value.trim()) payload.api_key = keyInp.value.trim();
+                statusData = await api("/api/composio/config", payload);
+                const testRes = await api("/api/composio/test", {});
+                if (!testRes.ok) {
+                  toast(`Saved, but test failed: ${testRes.detail}`);
+                } else {
+                  toast(testRes.detail || "Composio connected");
+                  showKeyEditor = false;
+                }
+                renderComposio();
+                if (statusData.configured) fetchApps("");
+              } catch (err) {
+                toast(err.message);
+                saveBtn.disabled = false;
+                saveBtn.textContent = statusData?.configured ? "Save changes" : "Save & Connect";
+              }
+            });
+            actRow.append(saveBtn);
+
+            const getKeyLink = el("a", "btn", "Get API key ↗");
+            getKeyLink.href = statusData?.dashboard_url || "https://platform.composio.dev/settings";
+            getKeyLink.target = "_blank";
+            getKeyLink.rel = "noopener noreferrer";
+            actRow.append(getKeyLink);
+
+            if (statusData?.configured) {
+              const testBtn = el("button", "btn", "Test");
+              testBtn.type = "button";
+              testBtn.addEventListener("click", async () => {
+                testBtn.disabled = true;
+                testBtn.textContent = "Testing…";
+                try {
+                  const res = await api("/api/composio/test", {});
+                  toast(res.ok ? res.detail : `Test failed: ${res.detail}`);
+                } catch (err) { toast(err.message); }
+                testBtn.disabled = false;
+                testBtn.textContent = "Test";
+              });
+              const discBtn = el("button", "btn", "Disconnect");
+              discBtn.type = "button";
+              discBtn.addEventListener("click", async () => {
+                discBtn.disabled = true;
+                try {
+                  statusData = await api("/api/composio/disconnect", {});
+                  toolkitsData = [];
+                  showKeyEditor = false;
+                  toast("Composio API key removed");
+                  renderComposio();
+                } catch (err) { toast(err.message); discBtn.disabled = false; }
+              });
+              actRow.append(testBtn, discBtn);
+            }
+
+            form.append(keyField, uidField, actRow);
+            master.append(form);
+          }
+
+          hubWrap.append(master);
+
+          // 2. Live 1,000+ Apps Directory (when Composio is configured)
+          if (statusData?.configured) {
+            const controls = el("div");
+            controls.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+
+            const searchRow = el("div");
+            searchRow.style.cssText = "display:flex;gap:8px;align-items:center;";
+            const searchInp = el("input");
+            searchInp.type = "search";
+            searchInp.value = searchQuery;
+            searchInp.placeholder = "Search 1,000+ apps (GitHub, Gmail, Notion, Slack, Shopify…)";
+            searchInp.style.cssText = "flex:1;min-width:0;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:13px;";
+            searchInp.addEventListener("input", () => {
+              searchQuery = searchInp.value;
+              if (searchTimer) clearTimeout(searchTimer);
+              searchTimer = setTimeout(() => fetchApps(searchQuery), 320);
+            });
+            const refBtn = el("button", "btn", "Refresh");
+            refBtn.type = "button";
+            refBtn.style.cssText = "padding:7px 12px;font-size:12px;min-height:auto;";
+            refBtn.addEventListener("click", () => fetchApps(searchQuery));
+            searchRow.append(searchInp, refBtn);
+
+            const connectedCount = toolkitsData.filter((t) => t.connected).length;
+            const filterRow = el("div");
+            filterRow.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
+            for (const [key, label] of [["All", "All Apps"], ["Connected", `Connected (${connectedCount})`]]) {
+              const fb = el("button", activeFilter === key ? "btn ink" : "btn", label);
+              fb.type = "button";
+              fb.style.cssText = "padding:4px 10px;font-size:12px;min-height:auto;";
+              fb.addEventListener("click", () => { activeFilter = key; renderComposio(); });
+              filterRow.append(fb);
+            }
+            controls.append(searchRow, filterRow);
+            hubWrap.append(controls);
+
+            if (appsError) {
+              const errCard = el("div", "card empty", appsError);
+              errCard.style.color = "#dc2626";
+              hubWrap.append(errCard);
+            } else if (loadingApps && !toolkitsData.length) {
+              hubWrap.append(el("div", "card empty", "Loading apps from Composio…"));
+            } else {
+              const visible = toolkitsData.filter((t) => activeFilter !== "Connected" || t.connected);
+              if (!visible.length) {
+                hubWrap.append(el("div", "card empty", activeFilter === "Connected"
+                  ? "No apps connected yet. Tap Connect on any app below to sign in with official OAuth."
+                  : "No matching apps found."));
+              } else {
+                for (const tk of visible) {
+                  const card = el("div", "card");
+                  card.style.cssText = "padding:12px 14px;display:flex;flex-direction:column;gap:8px;";
+
+                  const row = el("div");
+                  row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;";
+
+                  const left = el("div");
+                  left.style.cssText = "display:flex;align-items:center;gap:10px;min-width:0;flex:1;";
+                  left.append(makeLogoBox(tk.name, tk.logo));
+
+                  const info = el("div");
+                  info.style.cssText = "min-width:0;flex:1;";
+                  const nameRow = el("div");
+                  nameRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+                  const nm = el("strong", "", tk.name);
+                  nm.style.fontSize = "14px";
+                  nameRow.append(nm);
+                  if (tk.categories && tk.categories[0]) {
+                    const catPill = el("span", "muted", tk.categories[0]);
+                    catPill.style.cssText = "font-size:11px;padding:1px 7px;border:1px solid var(--line);border-radius:999px;";
+                    nameRow.append(catPill);
+                  }
+                  if (tk.connected) {
+                    const stPill = el("span", "", "Connected");
+                    stPill.style.cssText = "font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(16,185,129,0.14);color:#059669;font-weight:600;";
+                    nameRow.append(stPill);
+                  } else if (tk.connection_status && tk.connection_status !== "ACTIVE") {
+                    const stPill = el("span", "", tk.connection_status.toLowerCase());
+                    stPill.style.cssText = "font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(245,158,11,0.14);color:#d97706;";
+                    nameRow.append(stPill);
+                  }
+                  info.append(nameRow);
+                  if (tk.description) {
+                    const desc = el("div", "muted", tk.description);
+                    desc.style.cssText = "font-size:12px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;";
+                    info.append(desc);
+                  }
+                  left.append(info);
+
+                  const btnWrap = el("div");
+                  btnWrap.style.cssText = "display:flex;gap:6px;align-items:center;flex-shrink:0;";
+                  if (tk.connected && tk.connected_account_id) {
+                    const discBtn = el("button", "btn", "Disconnect");
+                    discBtn.type = "button";
+                    discBtn.style.cssText = "padding:6px 11px;font-size:12px;min-height:auto;";
+                    discBtn.addEventListener("click", async () => {
+                      discBtn.disabled = true;
+                      discBtn.textContent = "Removing…";
+                      try {
+                        await api("/api/composio/accounts/disconnect", { connected_account_id: tk.connected_account_id });
+                        toast(`${tk.name} disconnected`);
+                        await fetchApps(searchQuery);
+                      } catch (err) {
+                        toast(err.message);
+                        discBtn.disabled = false;
+                        discBtn.textContent = "Disconnect";
+                      }
+                    });
+                    btnWrap.append(discBtn);
+                  } else {
+                    const connBtn = el("button", "btn ink", "Connect");
+                    connBtn.type = "button";
+                    connBtn.style.cssText = "padding:6px 13px;font-size:12px;min-height:auto;";
+                    connBtn.addEventListener("click", async () => {
+                      connBtn.disabled = true;
+                      connBtn.textContent = "Opening…";
+                      try {
+                        const res = await api("/api/composio/connect", { toolkit_slug: tk.slug });
+                        if (res.redirect_url) {
+                          window.open(res.redirect_url, "_blank", "noopener,noreferrer");
+                          toast(`Complete sign-in for ${tk.name} in browser`);
+                          stopPoll();
+                          let ticks = 0;
+                          pollTimer = setInterval(async () => {
+                            ticks += 1;
+                            if (ticks > 20) { stopPoll(); return; }
+                            try {
+                              const accRes = await api("/api/composio/accounts");
+                              const nowActive = (accRes.accounts || []).some((a) => a.toolkit_slug === tk.slug && a.active);
+                              if (nowActive) {
+                                stopPoll();
+                                toast(`${tk.name} connected!`);
+                                fetchApps(searchQuery);
+                              }
+                            } catch (_) {}
+                          }, 3000);
+                        }
+                      } catch (err) {
+                        toast(err.message);
+                      } finally {
+                        connBtn.disabled = false;
+                        connBtn.textContent = "Connect";
+                      }
+                    });
+                    btnWrap.append(connBtn);
+                  }
+
+                  row.append(left, btnWrap);
+                  card.append(row);
+                  hubWrap.append(card);
+                }
+              }
+            }
+          }
+        };
+
+        api("/api/composio/status").then((st) => {
+          statusData = st;
+          renderComposio();
+          if (st.configured) fetchApps("");
+        }).catch((err) => {
           if (alive() && pane.dataset.tab === "mcp") hubWrap.replaceChildren(el("div", "card empty", err.message));
         });
 

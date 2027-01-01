@@ -1068,9 +1068,27 @@ class Handler(BaseHTTPRequestHandler):
             from freehand import updates
             force = str(query.get("force") or "").lower() in ("1", "true", "yes")
             self.json(updates.check_for_updates(force=force))
-        elif parts == ["api", "connectors"]:
+        elif parts == ["api", "composio", "status"]:
             from freehand.runtime import connectors
-            self.json({"connectors": connectors.list_connectors()})
+            self.json(connectors.get_status())
+        elif parts == ["api", "composio", "toolkits"]:
+            from freehand.runtime import connectors
+            q_search = str(query.get("search") or "").strip()
+            q_cat = str(query.get("category") or "").strip()
+            try:
+                q_limit = int(query.get("limit") or 48)
+            except Exception:
+                q_limit = 48
+            try:
+                self.json(connectors.list_toolkits(search=q_search, limit=q_limit, category=q_cat))
+            except Exception as exc:
+                self.json({"configured": True, "toolkits": [], "accounts": [], "error": str(exc)}, status=502)
+        elif parts == ["api", "composio", "accounts"]:
+            from freehand.runtime import connectors
+            try:
+                self.json({"accounts": connectors.list_connected_accounts()})
+            except Exception as exc:
+                self.json({"accounts": [], "error": str(exc)}, status=502)
         elif parts == ["api", "nedo", "status"]:
             from freehand.integrations import nedo_bridge
             self.json(nedo_bridge.nedo_status(hub.toolpacks.root))
@@ -1490,24 +1508,31 @@ class Handler(BaseHTTPRequestHandler):
             except auth.AuthError as exc:
                 raise ApiError(400, str(exc)) from None
             return connections.overview()
-        if len(parts) == 3 and parts[:2] == ["api", "connectors"]:
+        if len(parts) >= 3 and parts[:2] == ["api", "composio"]:
             from freehand.runtime import connectors
-            op = parts[2]
-            cid = str(data.get("id") or "").strip().lower()
+            sub = parts[2:]
             try:
-                if op == "save":
-                    fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
-                    enabled = data.get("enabled") if isinstance(data.get("enabled"), bool) else None
-                    return {"connector": connectors.save_connector(cid, fields, enabled=enabled)}
-                if op == "toggle":
-                    return {"connector": connectors.toggle_connector(cid, bool(data.get("enabled")))}
-                if op == "test":
-                    return {"test": connectors.test_connector(cid)}
-                if op == "disconnect":
-                    return {"connector": connectors.disconnect_connector(cid)}
+                if sub == ["config"]:
+                    api_key = str(data["api_key"]) if "api_key" in data and data["api_key"] is not None else None
+                    user_id = str(data["user_id"]) if "user_id" in data and data["user_id"] is not None else None
+                    enabled = data["enabled"] if isinstance(data.get("enabled"), bool) else None
+                    return connectors.save_config(api_key=api_key, user_id=user_id, enabled=enabled)
+                if sub == ["test"]:
+                    return connectors.test_connection()
+                if sub == ["disconnect"]:
+                    return connectors.disconnect_composio()
+                if sub == ["connect"]:
+                    slug = str(data.get("toolkit_slug") or "").strip()
+                    cb = str(data.get("callback_url") or "").strip()
+                    return connectors.create_connect_link(slug, callback_url=cb)
+                if sub == ["accounts", "disconnect"]:
+                    acc_id = str(data.get("connected_account_id") or "").strip()
+                    return connectors.disconnect_account(acc_id)
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from None
-            raise ApiError(404, "Unknown connector action.")
+            except RuntimeError as exc:
+                raise ApiError(502, str(exc)) from None
+            raise ApiError(404, "Unknown Composio action.")
         if parts == ["api", "mcp"]:
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}

@@ -1,400 +1,76 @@
-"""Built-in Connectors hub for FreeDroid (100% pure Python stdlib + certifi, Zero-Key-Exposure).
+"""Composio-powered Connectors Hub for FreeDroid (Zero-Key-Exposure, stdlib-only).
 
-Supports 10 first-class connectors:
-  github, google_workspace, notion, slack, linear, jira, vercel, supabase, postgres, shopify
+Replaces manual per-service API token forms with a single official Composio v3/v3.1
+integration giving users 1,000+ apps, official app logos, and 1-click OAuth Connect
+Links that deep-link straight back into FreeDroid (`freedroid://auth-callback`).
 
-Security guarantees:
-- On Android, every secret field (tokens, API keys, Postgres URLs) is stored exclusively in
-  Android Keystore via `mobile_vault.set_api_key(...)` and automatically redacted from outputs.
-- Secrets are NEVER written to `config.json` or `connectors.json`, NEVER returned in plaintext
-  to the WebView UI, and NEVER injected into bash/PRoot subprocess environments.
+Security invariants:
+- The single `COMPOSIO_API_KEY` is stored exclusively in the Android Keystore Vault
+  (or a `0600` desktop fallback outside `connectors.json`) and is NEVER written to
+  `connectors.json`, NEVER returned to the web UI, and registered for live redaction.
+- Uses Python stdlib (`urllib.request`, `ssl`, `json`) + `certifi` only so APK size
+  stays minimal on Android Chaquopy.
 """
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import json
 import os
+import re
 import secrets
-import socket
 import ssl
-import struct
 import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
 
-from freehand.runtime import auth, mobile_vault
+from freehand.runtime.auth import home
+from freehand.runtime import mobile_vault
 
-_LOCK = threading.Lock()
-MAX_RESULT_CHARS = 24_000
-HTTP_TIMEOUT_S = 20.0
-SHOPIFY_API_VERSION = "2025-01"
+COMPOSIO_BASE_URL = "https://backend.composio.dev"
+COMPOSIO_DASHBOARD_URL = "https://platform.composio.dev/settings"
+COMPOSIO_VAULT_KEY = "COMPOSIO_API_KEY"
+DEFAULT_CALLBACK_URL = "freedroid://auth-callback?source=composio"
+MAX_OUTPUT_CHARS = 24_000
+DEFAULT_TIMEOUT_S = 25
 
+_STATE_LOCK = threading.RLock()
+_SLUG_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 
-# ---------------------------------------------------------------------------
-# Connector Registry & Schemas
-# ---------------------------------------------------------------------------
-CONNECTOR_SPECS: dict[str, dict[str, Any]] = {
-    "github": {
-        "id": "github",
-        "name": "GitHub",
-        "category": "Code & Cloud",
-        "description": "Search code, inspect repos, issues, pull requests, and GitHub Actions runs.",
-        "docs_url": "https://github.com/settings/tokens",
-        "fields": [
-            {"key": "token", "label": "Personal Access Token", "secret": True, "required": True, "placeholder": "github_pat_... or ghp_..."},
-            {"key": "default_owner", "label": "Default Owner / Org (optional)", "secret": False, "required": False, "placeholder": "x72-dev"},
-        ],
-        "actions": [
-            "list_repos", "get_repo", "list_issues", "get_issue", "create_issue",
-            "add_comment", "list_prs", "search_code", "get_file", "list_workflows",
-        ],
-    },
-    "google_workspace": {
-        "id": "google_workspace",
-        "name": "Google Workspace",
-        "category": "Productivity",
-        "description": "Read and search Gmail, Google Drive, Google Docs, and Google Calendar.",
-        "docs_url": "https://developers.google.com/oauthplayground/",
-        "fields": [
-            {"key": "access_token", "label": "OAuth 2.0 Access Token", "secret": True, "required": True, "placeholder": "ya29...."},
-            {"key": "refresh_token", "label": "Refresh Token (optional, for auto-refresh)", "secret": True, "required": False, "placeholder": "1//..."},
-            {"key": "client_id", "label": "OAuth Client ID (optional)", "secret": False, "required": False, "placeholder": "xxxx.apps.googleusercontent.com"},
-            {"key": "client_secret", "label": "OAuth Client Secret (optional)", "secret": True, "required": False, "placeholder": "GOCSPX-..."},
-        ],
-        "actions": [
-            "gmail_search", "gmail_read", "gmail_draft",
-            "drive_search", "drive_list", "docs_read",
-            "calendar_list", "calendar_create",
-        ],
-    },
-    "notion": {
-        "id": "notion",
-        "name": "Notion",
-        "category": "Productivity",
-        "description": "Search pages and databases, read blocks, query databases, and create pages.",
-        "docs_url": "https://www.notion.so/profile/integrations",
-        "fields": [
-            {"key": "token", "label": "Internal Integration Secret", "secret": True, "required": True, "placeholder": "ntn_... or secret_..."},
-        ],
-        "actions": ["search", "get_page", "get_blocks", "query_database", "create_page"],
-    },
-    "slack": {
-        "id": "slack",
-        "name": "Slack",
-        "category": "Productivity",
-        "description": "List channels, read recent channel history, search messages, and post updates.",
-        "docs_url": "https://api.slack.com/apps",
-        "fields": [
-            {"key": "token", "label": "Bot or User OAuth Token", "secret": True, "required": True, "placeholder": "xoxb-... or xoxp-..."},
-        ],
-        "actions": ["list_channels", "channel_history", "search_messages", "post_message"],
-    },
-    "linear": {
-        "id": "linear",
-        "name": "Linear",
-        "category": "Code & Cloud",
-        "description": "List teams, search and inspect issues, and create new Linear issues.",
-        "docs_url": "https://linear.app/settings/api",
-        "fields": [
-            {"key": "api_key", "label": "Personal API Key", "secret": True, "required": True, "placeholder": "lin_api_..."},
-        ],
-        "actions": ["list_teams", "list_issues", "search_issues", "create_issue"],
-    },
-    "jira": {
-        "id": "jira",
-        "name": "Jira",
-        "category": "Code & Cloud",
-        "description": "Search issues with JQL, read ticket details, create issues, and add comments.",
-        "docs_url": "https://id.atlassian.com/manage-profile/security/api-tokens",
-        "fields": [
-            {"key": "site_url", "label": "Atlassian Site URL", "secret": False, "required": True, "placeholder": "https://your-team.atlassian.net"},
-            {"key": "email", "label": "Account Email", "secret": False, "required": True, "placeholder": "you@company.com"},
-            {"key": "api_token", "label": "API Token", "secret": True, "required": True, "placeholder": "ATATT3x..."},
-        ],
-        "actions": ["search_issues", "get_issue", "create_issue", "add_comment"],
-    },
-    "vercel": {
-        "id": "vercel",
-        "name": "Vercel",
-        "category": "Code & Cloud",
-        "description": "Inspect projects, deployments, build status, and deployment event logs.",
-        "docs_url": "https://vercel.com/account/tokens",
-        "fields": [
-            {"key": "token", "label": "Access Token", "secret": True, "required": True, "placeholder": "vercel_..."},
-            {"key": "team_id", "label": "Team ID (optional)", "secret": False, "required": False, "placeholder": "team_..."},
-        ],
-        "actions": ["list_projects", "list_deployments", "get_deployment", "deployment_events"],
-    },
-    "supabase": {
-        "id": "supabase",
-        "name": "Supabase",
-        "category": "Data & Commerce",
-        "description": "Query tables via PostgREST, insert rows, invoke RPC functions, and list storage buckets.",
-        "docs_url": "https://supabase.com/dashboard/project/_/settings/api",
-        "fields": [
-            {"key": "project_url", "label": "Project URL", "secret": False, "required": True, "placeholder": "https://xxxx.supabase.co"},
-            {"key": "api_key", "label": "API Key (anon or service_role)", "secret": True, "required": True, "placeholder": "eyJ... or sb_..."},
-        ],
-        "actions": ["query_table", "insert_row", "rpc", "list_buckets"],
-    },
-    "postgres": {
-        "id": "postgres",
-        "name": "PostgreSQL",
-        "category": "Data & Commerce",
-        "description": "Inspect tables/schemas and run SQL queries via pure-Python Postgres wire protocol.",
-        "docs_url": "https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING",
-        "fields": [
-            {"key": "connection_url", "label": "Connection URL", "secret": True, "required": True, "placeholder": "postgresql://user:pass@host:5432/dbname?sslmode=require"},
-            {"key": "read_only", "label": "Read-only mode (true/false)", "secret": False, "required": False, "placeholder": "true"},
-        ],
-        "actions": ["list_tables", "describe_table", "query"],
-    },
-    "shopify": {
-        "id": "shopify",
-        "name": "Shopify",
-        "category": "Data & Commerce",
-        "description": "Read shop info, products, orders, customers, and inventory levels via Admin API.",
-        "docs_url": "https://help.shopify.com/en/manual/apps/app-types/custom-apps",
-        "fields": [
-            {"key": "shop_domain", "label": "Store Domain", "secret": False, "required": True, "placeholder": "my-store.myshopify.com"},
-            {"key": "access_token", "label": "Admin API Access Token", "secret": True, "required": True, "placeholder": "shpat_..."},
-        ],
-        "actions": ["shop_info", "list_products", "search_products", "list_orders", "list_customers", "inventory_levels"],
-    },
-}
+# Curated popular slugs shown first when no search query is active
+POPULAR_TOOLKITS = [
+    "github",
+    "gmail",
+    "googledrive",
+    "googlecalendar",
+    "googledocs",
+    "googlesheets",
+    "notion",
+    "slack",
+    "linear",
+    "jira",
+    "vercel",
+    "supabase",
+    "shopify",
+    "discord",
+    "figma",
+    "trello",
+    "airtable",
+    "hubspot",
+    "stripe",
+    "twitter",
+]
 
 
-# ---------------------------------------------------------------------------
-# Storage & Zero-Key-Exposure Secret Vault
-# ---------------------------------------------------------------------------
 def _state_path() -> Path:
-    return auth.home() / "connectors.json"
+    return home() / "connectors.json"
 
 
-def _desktop_secrets_path() -> Path:
-    return auth.home() / "connector_secrets.json"
+def _fallback_secrets_path() -> Path:
+    return home() / "connector_secrets.json"
 
 
-def _vault_key(cid: str, field: str) -> str:
-    return f"CONNECTOR_{cid.upper()}_{field.upper()}"
-
-
-def _read_state() -> dict[str, Any]:
-    try:
-        data = json.loads(_state_path().read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
-
-
-def _write_state(data: dict[str, Any]) -> None:
-    path = _state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.replace(path)
-
-
-def _read_desktop_secrets() -> dict[str, str]:
-    try:
-        data = json.loads(_desktop_secrets_path().read_text(encoding="utf-8"))
-        return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(data, dict) else {}
-    except Exception:
-        return {}
-
-
-def _write_desktop_secrets(data: dict[str, str]) -> None:
-    path = _desktop_secrets_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(path)
-
-
-def _get_secret(cid: str, field: str) -> str:
-    vkey = _vault_key(cid, field)
-    if mobile_vault.is_mobile_vault_active():
-        return mobile_vault.get_api_keys().get(vkey, "")
-    return _read_desktop_secrets().get(vkey, "")
-
-
-def _set_secret(cid: str, field: str, value: str | None) -> None:
-    vkey = _vault_key(cid, field)
-    clean = value.strip() if isinstance(value, str) and value.strip() else None
-    if mobile_vault.is_mobile_vault_active():
-        mobile_vault.set_api_key(vkey, clean)
-        return
-    all_s = _read_desktop_secrets()
-    if clean is None:
-        all_s.pop(vkey, None)
-    else:
-        all_s[vkey] = clean
-    _write_desktop_secrets(all_s)
-
-
-def _mask_secret(val: str) -> str:
-    if not val:
-        return ""
-    if len(val) <= 8:
-        return "••••"
-    return f"{val[:4]}••••{val[-4:]}"
-
-
-def _resolved_config(cid: str) -> tuple[dict[str, str], bool]:
-    spec = CONNECTOR_SPECS[cid]
-    state = _read_state().get(cid) or {}
-    public_vals = state.get("fields") if isinstance(state.get("fields"), dict) else {}
-    out: dict[str, str] = {}
-    for f in spec["fields"]:
-        key = f["key"]
-        if f["secret"]:
-            out[key] = _get_secret(cid, key)
-        else:
-            out[key] = str(public_vals.get(key) or "").strip()
-    configured = all(bool(out.get(f["key"])) for f in spec["fields"] if f.get("required"))
-    return out, configured
-
-
-def list_connectors() -> list[dict[str, Any]]:
-    """Return all built-in connectors with safe metadata (never plaintext secrets)."""
-    state = _read_state()
-    vault_keys = mobile_vault.get_api_keys() if mobile_vault.is_mobile_vault_active() else _read_desktop_secrets()
-    rows: list[dict[str, Any]] = []
-    for cid, spec in CONNECTOR_SPECS.items():
-        saved = state.get(cid) if isinstance(state.get(cid), dict) else {}
-        public_vals = saved.get("fields") if isinstance(saved.get("fields"), dict) else {}
-        field_views = []
-        configured = True
-        for f in spec["fields"]:
-            key = f["key"]
-            if f["secret"]:
-                raw = vault_keys.get(_vault_key(cid, key), "")
-                has_val = bool(raw)
-                field_views.append({
-                    **f,
-                    "has_value": has_val,
-                    "masked": _mask_secret(raw) if has_val else "",
-                    "value": "",
-                })
-                if f.get("required") and not has_val:
-                    configured = False
-            else:
-                val = str(public_vals.get(key) or "").strip()
-                field_views.append({
-                    **f,
-                    "has_value": bool(val),
-                    "masked": "",
-                    "value": val,
-                })
-                if f.get("required") and not val:
-                    configured = False
-        enabled = bool(saved.get("enabled", False)) and configured
-        rows.append({
-            "id": cid,
-            "name": spec["name"],
-            "category": spec["category"],
-            "description": spec["description"],
-            "docs_url": spec["docs_url"],
-            "actions": list(spec["actions"]),
-            "fields": field_views,
-            "configured": configured,
-            "enabled": enabled,
-            "last_test": saved.get("last_test") if isinstance(saved.get("last_test"), dict) else None,
-        })
-    return rows
-
-
-def save_connector(cid: str, fields: dict[str, Any], enabled: bool | None = None) -> dict[str, Any]:
-    """Save connector public fields + vaulted secrets and return updated connector view."""
-    if cid not in CONNECTOR_SPECS:
-        raise ValueError(f"Unknown connector: {cid}")
-    spec = CONNECTOR_SPECS[cid]
-    with _LOCK:
-        state = _read_state()
-        entry = state.get(cid) if isinstance(state.get(cid), dict) else {}
-        public_vals = dict(entry.get("fields") or {}) if isinstance(entry.get("fields"), dict) else {}
-        for f in spec["fields"]:
-            key = f["key"]
-            if key not in fields:
-                continue
-            raw = fields[key]
-            val = str(raw).strip() if raw is not None else ""
-            if f["secret"]:
-                # Empty string on edit preserves existing secret unless explicitly cleared via disconnect
-                if val:
-                    _set_secret(cid, key, val)
-            else:
-                public_vals[key] = val
-        entry["fields"] = public_vals
-        state[cid] = entry
-        _write_state(state)
-        _, configured = _resolved_config(cid)
-        if enabled is not None:
-            entry["enabled"] = bool(enabled) and configured
-        elif configured:
-            entry["enabled"] = True
-        state[cid] = entry
-        _write_state(state)
-    return next(r for r in list_connectors() if r["id"] == cid)
-
-
-def toggle_connector(cid: str, enabled: bool) -> dict[str, Any]:
-    if cid not in CONNECTOR_SPECS:
-        raise ValueError(f"Unknown connector: {cid}")
-    with _LOCK:
-        state = _read_state()
-        entry = state.get(cid) if isinstance(state.get(cid), dict) else {}
-        _, configured = _resolved_config(cid)
-        if enabled and not configured:
-            raise ValueError(f"Configure {CONNECTOR_SPECS[cid]['name']} credentials before enabling it.")
-        entry["enabled"] = bool(enabled)
-        state[cid] = entry
-        _write_state(state)
-    return next(r for r in list_connectors() if r["id"] == cid)
-
-
-def disconnect_connector(cid: str) -> dict[str, Any]:
-    if cid not in CONNECTOR_SPECS:
-        raise ValueError(f"Unknown connector: {cid}")
-    spec = CONNECTOR_SPECS[cid]
-    with _LOCK:
-        for f in spec["fields"]:
-            if f["secret"]:
-                _set_secret(cid, f["key"], None)
-        state = _read_state()
-        state.pop(cid, None)
-        _write_state(state)
-    return next(r for r in list_connectors() if r["id"] == cid)
-
-
-def context_block() -> str:
-    """Compact prompt block listing ONLY enabled & configured connectors for the model."""
-    active = [c for c in list_connectors() if c["enabled"] and c["configured"]]
-    if not active:
-        return ""
-    lines = [
-        "<connectors>",
-        "Connected external services available via the `connector` tool (`connector(name, action, params)`):",
-    ]
-    for c in active:
-        lines.append(f"- {c['id']} ({c['name']}): actions = {', '.join(c['actions'])}")
-    lines.append("</connectors>")
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------------------
-# HTTP Helper (certifi SSL, JSON)
-# ---------------------------------------------------------------------------
 def _ssl_context() -> ssl.SSLContext:
     try:
         import certifi
@@ -403,591 +79,609 @@ def _ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
-def _api_json(
-    url: str,
+def _read_state() -> dict[str, Any]:
+    p = _state_path()
+    try:
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _write_state(data: dict[str, Any]) -> None:
+    p = _state_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _read_fallback_secrets() -> dict[str, str]:
+    p = _fallback_secrets_path()
+    try:
+        if p.is_file():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items() if isinstance(v, str)}
+    except Exception:
+        pass
+    return {}
+
+
+def _write_fallback_secrets(data: dict[str, str]) -> None:
+    p = _fallback_secrets_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, p)
+
+
+def _get_api_key() -> str:
+    if mobile_vault.is_mobile_vault_active():
+        return (mobile_vault.get_api_keys().get(COMPOSIO_VAULT_KEY) or "").strip()
+    return (_read_fallback_secrets().get(COMPOSIO_VAULT_KEY) or os.environ.get(COMPOSIO_VAULT_KEY) or "").strip()
+
+
+def _set_api_key(value: str) -> None:
+    clean = value.strip()
+    if mobile_vault.is_mobile_vault_active():
+        mobile_vault.set_api_key(COMPOSIO_VAULT_KEY, clean if clean else None)
+        return
+    with _STATE_LOCK:
+        sec = _read_fallback_secrets()
+        if clean:
+            sec[COMPOSIO_VAULT_KEY] = clean
+        else:
+            sec.pop(COMPOSIO_VAULT_KEY, None)
+        _write_fallback_secrets(sec)
+
+
+def _mask_secret(value: str) -> str:
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "•" * len(value)
+    return f"{value[:4]}••••{value[-4:]}"
+
+
+def _ensure_user_id(state: dict[str, Any]) -> str:
+    uid = str(state.get("user_id") or "").strip()
+    if not uid:
+        uid = f"freedroid-{secrets.token_hex(5)}"
+        state["user_id"] = uid
+        _write_state(state)
+    return uid
+
+
+def _sanitize_slug(slug: str) -> str:
+    clean = (slug or "").strip().lower()
+    if not _SLUG_RE.match(clean):
+        raise ValueError(f"Invalid toolkit slug: {slug!r}")
+    return clean
+
+
+def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n… [truncated {len(text) - limit} chars]"
+
+
+def _composio_request(
+    method: str,
+    path: str,
     *,
-    method: str = "GET",
-    headers: dict[str, str] | None = None,
-    body: Any = None,
-    timeout: float = HTTP_TIMEOUT_S,
+    query: dict[str, Any] | None = None,
+    body: dict[str, Any] | None = None,
+    timeout: int = DEFAULT_TIMEOUT_S,
+    api_key: str | None = None,
 ) -> Any:
-    req_headers = {"Accept": "application/json", "User-Agent": "FreeDroid-Connectors/1.0", **(headers or {})}
-    raw_body: bytes | None = None
-    if body is not None:
-        raw_body = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        req_headers.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(url, data=raw_body, headers=req_headers, method=method)
+    key = (api_key if api_key is not None else _get_api_key()).strip()
+    if not key:
+        raise ValueError("Composio API key is not configured. Open Settings → Connectors to add your key.")
+
+    url = f"{COMPOSIO_BASE_URL}{path}"
+    if query:
+        pairs: list[tuple[str, str]] = []
+        for k, v in query.items():
+            if v is None or v == "":
+                continue
+            if isinstance(v, (list, tuple)):
+                for item in v:
+                    if item is not None and str(item) != "":
+                        pairs.append((k, str(item)))
+            else:
+                pairs.append((k, str(v)))
+        if pairs:
+            url = f"{url}?{urllib.parse.urlencode(pairs)}"
+
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {
+        "x-api-key": key,
+        "Accept": "application/json",
+        "User-Agent": "FreeDroid/0.3.1",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+
+    req = urllib.request.Request(url, data=data, headers=headers, method=method.upper())
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
-            text = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
-            return json.loads(text) if text.strip() else {}
-    except urllib.error.HTTPError as exc:
-        detail = exc.read(4096).decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {exc.code}: {detail[:500]}") from None
-
-
-def _clip_json(obj: Any) -> str:
-    text = json.dumps(obj, indent=2, ensure_ascii=False)
-    if len(text) > MAX_RESULT_CHARS:
-        return text[:MAX_RESULT_CHARS] + f"\n... [truncated {len(text) - MAX_RESULT_CHARS:,} chars]"
-    return text
-
-
-# ---------------------------------------------------------------------------
-# Pure-Python PostgreSQL v3 Wire Protocol Client (stdlib only!)
-# ---------------------------------------------------------------------------
-def _pg_pack(msg_type: bytes, payload: bytes) -> bytes:
-    return msg_type + struct.pack("!I", len(payload) + 4) + payload
-
-
-def _pg_recv_exact(sock: socket.socket, n: int) -> bytes:
-    buf = bytearray()
-    while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
-        if not chunk:
-            raise RuntimeError("PostgreSQL server closed connection unexpectedly.")
-        buf.extend(chunk)
-    return bytes(buf)
-
-
-def _pg_read_msg(sock: socket.socket) -> tuple[bytes, bytes]:
-    hdr = _pg_recv_exact(sock, 5)
-    mtype = hdr[:1]
-    length = struct.unpack("!I", hdr[1:])[0]
-    payload = _pg_recv_exact(sock, length - 4) if length > 4 else b""
-    return mtype, payload
-
-
-def _pg_parse_error(payload: bytes) -> str:
-    parts = {}
-    i = 0
-    while i < len(payload) and payload[i] != 0:
-        code = chr(payload[i])
-        end = payload.index(0, i + 1)
-        parts[code] = payload[i + 1:end].decode("utf-8", "replace")
-        i = end + 1
-    return parts.get("M") or parts.get("S") or "PostgreSQL error"
-
-
-def _pg_scram_sha256(sock: socket.socket, user: str, password: str) -> None:
-    nonce = base64.b64encode(secrets.token_bytes(18)).decode("ascii")
-    client_first_bare = f"n=,r={nonce}"
-    client_first = f"n,,{client_first_bare}".encode("utf-8")
-    mech = b"SCRAM-SHA-256\x00"
-    sock.sendall(_pg_pack(b"p", mech + struct.pack("!I", len(client_first)) + client_first))
-
-    mtype, payload = _pg_read_msg(sock)
-    if mtype == b"E":
-        raise RuntimeError(_pg_parse_error(payload))
-    if mtype != b"R" or struct.unpack("!I", payload[:4])[0] != 11:
-        raise RuntimeError("Unexpected SCRAM server-first response.")
-    server_first = payload[4:].decode("utf-8")
-    kv = dict(item.split("=", 1) for item in server_first.split(",") if "=" in item)
-    srv_nonce = kv["r"]
-    if not srv_nonce.startswith(nonce):
-        raise RuntimeError("SCRAM server nonce mismatch.")
-    salt = base64.b64decode(kv["s"])
-    iters = int(kv["i"])
-
-    salted = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
-    client_key = hmac.new(salted, b"Client Key", hashlib.sha256).digest()
-    stored_key = hashlib.sha256(client_key).digest()
-    client_final_no_proof = f"c=biws,r={srv_nonce}"
-    auth_msg = f"{client_first_bare},{server_first},{client_final_no_proof}".encode("utf-8")
-    client_sig = hmac.new(stored_key, auth_msg, hashlib.sha256).digest()
-    proof = bytes(a ^ b for a, b in zip(client_key, client_sig))
-    client_final = f"{client_final_no_proof},p={base64.b64encode(proof).decode('ascii')}".encode("utf-8")
-    sock.sendall(_pg_pack(b"p", client_final))
-
-    mtype, payload = _pg_read_msg(sock)
-    if mtype == b"E":
-        raise RuntimeError(_pg_parse_error(payload))
-    if mtype != b"R" or struct.unpack("!I", payload[:4])[0] != 12:
-        raise RuntimeError("Unexpected SCRAM server-final response.")
-
-
-_PG_WRITE_RE = None
-
-
-def _assert_readonly_sql(sql: str) -> None:
-    """Reject multi-statement SQL, comments hiding mutations, and any write/DDL keyword."""
-    import re
-    global _PG_WRITE_RE
-    if _PG_WRITE_RE is None:
-        _PG_WRITE_RE = re.compile(
-            r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|COPY|CALL|DO|EXECUTE|MERGE|VACUUM|SET|LOCK|COMMENT|SECURITY|REASSIGN|CLUSTER|REFRESH)\b",
-            re.I,
-        )
-    # Strip block comments, line comments, and single-quoted string literals before inspection
-    cleaned = re.sub(r"/\*.*?\*/", " ", sql, flags=re.S)
-    cleaned = re.sub(r"--[^\n]*", " ", cleaned)
-    cleaned = re.sub(r"'(?:''|[^'])*'", "''", cleaned).strip()
-    if not cleaned:
-        raise ValueError("SQL query is empty.")
-    # Reject multiple statements separated by semicolons
-    stripped_tail = cleaned.rstrip(";").strip()
-    if ";" in stripped_tail:
-        raise ValueError("Postgres connector is in read-only mode (multiple SQL statements are not allowed).")
-    first = (stripped_tail.split(None, 1)[0] if stripped_tail else "").upper()
-    if first not in ("SELECT", "WITH", "SHOW", "EXPLAIN", "VALUES"):
-        raise ValueError("Postgres connector is in read-only mode (only SELECT/WITH/SHOW/EXPLAIN allowed).")
-    if _PG_WRITE_RE.search(stripped_tail):
-        raise ValueError("Postgres connector is in read-only mode (write/DDL keywords are blocked).")
-
-
-def _pg_query(conn_url: str, sql: str, max_rows: int = 200, read_only: bool = False) -> dict[str, Any]:
-    parsed = urllib.parse.urlsplit(conn_url.strip())
-    if parsed.scheme not in ("postgres", "postgresql"):
-        raise ValueError("Postgres connection_url must start with postgres:// or postgresql://")
-    host = parsed.hostname or "127.0.0.1"
-    port = parsed.port or 5432
-    user = urllib.parse.unquote(parsed.username or "postgres")
-    password = urllib.parse.unquote(parsed.password or "")
-    dbname = urllib.parse.unquote(parsed.path.lstrip("/") or "postgres")
-    qs = urllib.parse.parse_qs(parsed.query)
-    sslmode = (qs.get("sslmode") or ["prefer"])[0].lower()
-
-    raw_sock = socket.create_connection((host, port), timeout=15.0)
-    sock: socket.socket = raw_sock
-    try:
-        if sslmode != "disable":
-            sock.sendall(struct.pack("!II", 8, 80877103))  # SSLRequest
-            ans = _pg_recv_exact(sock, 1)
-            if ans == b"S":
-                ctx = _ssl_context()
-                if sslmode in ("prefer", "require"):
-                    ctx.check_hostname = False
-                    ctx.verify_mode = ssl.CERT_NONE
-                sock = ctx.wrap_socket(sock, server_hostname=host)
-            elif sslmode in ("require", "verify-ca", "verify-full"):
-                raise RuntimeError("PostgreSQL server does not support SSL/TLS.")
-
-        startup_params = b"".join(
-            k.encode() + b"\x00" + v.encode() + b"\x00"
-            for k, v in (("user", user), ("database", dbname), ("client_encoding", "UTF8"))
-        ) + b"\x00"
-        sock.sendall(struct.pack("!II", len(startup_params) + 8, 196608) + startup_params)
-
-        # Auth loop until ReadyForQuery ('Z')
-        while True:
-            mtype, payload = _pg_read_msg(sock)
-            if mtype == b"E":
-                raise RuntimeError(_pg_parse_error(payload))
-            if mtype == b"R":
-                auth_code = struct.unpack("!I", payload[:4])[0]
-                if auth_code == 0:
-                    continue
-                if auth_code == 3:  # cleartext
-                    sock.sendall(_pg_pack(b"p", password.encode("utf-8") + b"\x00"))
-                elif auth_code == 5:  # md5
-                    salt = payload[4:8]
-                    inner = hashlib.md5((password + user).encode("utf-8")).hexdigest().encode("ascii")
-                    digest = "md5" + hashlib.md5(inner + salt).hexdigest()
-                    sock.sendall(_pg_pack(b"p", digest.encode("ascii") + b"\x00"))
-                elif auth_code == 10:  # SASL
-                    _pg_scram_sha256(sock, user, password)
-                else:
-                    raise RuntimeError(f"Unsupported PostgreSQL auth method ({auth_code}).")
-            elif mtype == b"Z":
-                break
-
-        # Enforce engine-level read-only transaction when read_only=True
-        if read_only:
-            sock.sendall(_pg_pack(b"Q", b"SET TRANSACTION READ ONLY;\x00"))
-            while True:
-                mt, pl = _pg_read_msg(sock)
-                if mt == b"E":
-                    raise RuntimeError(_pg_parse_error(pl))
-                if mt == b"Z":
-                    break
-        # Simple Query ('Q')
-        sock.sendall(_pg_pack(b"Q", sql.encode("utf-8") + b"\x00"))
-        columns: list[str] = []
-        rows: list[list[Any]] = []
-        tag = ""
-        truncated = False
-        while True:
-            mtype, payload = _pg_read_msg(sock)
-            if mtype == b"E":
-                raise RuntimeError(_pg_parse_error(payload))
-            if mtype == b"T":  # RowDescription
-                ncols = struct.unpack("!H", payload[:2])[0]
-                pos = 2
-                columns = []
-                for _ in range(ncols):
-                    end = payload.index(0, pos)
-                    columns.append(payload[pos:end].decode("utf-8", "replace"))
-                    pos = end + 1 + 18
-            elif mtype == b"D":  # DataRow
-                if len(rows) >= max_rows:
-                    truncated = True
-                    continue
-                ncols = struct.unpack("!H", payload[:2])[0]
-                pos = 2
-                row: list[Any] = []
-                for _ in range(ncols):
-                    flen = struct.unpack("!i", payload[pos:pos + 4])[0]
-                    pos += 4
-                    if flen < 0:
-                        row.append(None)
-                    else:
-                        row.append(payload[pos:pos + flen].decode("utf-8", "replace"))
-                        pos += flen
-                rows.append(row)
-            elif mtype == b"C":
-                tag = payload.rstrip(b"\x00").decode("utf-8", "replace")
-            elif mtype == b"Z":
-                break
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as e:
+        raw_err = ""
         try:
-            sock.sendall(_pg_pack(b"X", b""))
-        except OSError:
+            raw_err = e.read().decode("utf-8", errors="replace")
+        except Exception:
             pass
-        return {"columns": columns, "rows": rows, "row_count": len(rows), "truncated": truncated, "tag": tag}
-    finally:
+        msg = f"Composio API HTTP {e.code}"
         try:
-            sock.close()
-        except OSError:
-            pass
+            parsed = json.loads(raw_err) if raw_err else {}
+            if isinstance(parsed, dict):
+                err_obj = parsed.get("error")
+                detail = (
+                    (err_obj.get("message") if isinstance(err_obj, dict) else None)
+                    or parsed.get("message")
+                    or parsed.get("detail")
+                    or (err_obj if isinstance(err_obj, str) else None)
+                )
+                if detail:
+                    msg = f"{msg}: {detail}"
+        except Exception:
+            if raw_err:
+                msg = f"{msg}: {raw_err[:240]}"
+        if e.code == 401:
+            msg = "Invalid Composio API key (HTTP 401). Check your key at platform.composio.dev/settings."
+        elif e.code == 403 and "auth_configs" in path:
+            msg += " (Make sure you are using a full-access project API key.)"
+        raise RuntimeError(msg) from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Could not reach Composio API: {e.reason}") from e
 
 
-# ---------------------------------------------------------------------------
-# Per-Connector Action Handlers
-# ---------------------------------------------------------------------------
-def _run_github(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    hdrs = {"Authorization": f"Bearer {cfg['token']}", "X-GitHub-Api-Version": "2022-11-28"}
-    owner = str(p.get("owner") or cfg.get("default_owner") or "").strip()
-    repo = str(p.get("repo") or "").strip()
-    if action == "list_repos":
-        per = min(int(p.get("limit") or 20), 50)
-        url = f"https://api.github.com/users/{urllib.parse.quote(owner)}/repos?sort=updated&per_page={per}" if owner else f"https://api.github.com/user/repos?sort=updated&per_page={per}"
-        data = _api_json(url, headers=hdrs)
-        return [{"full_name": r.get("full_name"), "private": r.get("private"), "description": r.get("description"), "url": r.get("html_url"), "updated_at": r.get("updated_at")} for r in data]
-    if action == "get_repo":
-        return _api_json(f"https://api.github.com/repos/{owner}/{repo}", headers=hdrs)
-    if action == "list_issues":
-        state = urllib.parse.quote(str(p.get("state") or "open"))
-        per = min(int(p.get("limit") or 20), 50)
-        data = _api_json(f"https://api.github.com/repos/{owner}/{repo}/issues?state={state}&per_page={per}", headers=hdrs)
-        return [{"number": i.get("number"), "title": i.get("title"), "state": i.get("state"), "url": i.get("html_url"), "user": (i.get("user") or {}).get("login")} for i in data]
-    if action == "get_issue":
-        return _api_json(f"https://api.github.com/repos/{owner}/{repo}/issues/{int(p['number'])}", headers=hdrs)
-    if action == "create_issue":
-        return _api_json(f"https://api.github.com/repos/{owner}/{repo}/issues", method="POST", headers=hdrs, body={"title": p["title"], "body": p.get("body", "")})
-    if action == "add_comment":
-        return _api_json(f"https://api.github.com/repos/{owner}/{repo}/issues/{int(p['number'])}/comments", method="POST", headers=hdrs, body={"body": p["body"]})
-    if action == "list_prs":
-        state = urllib.parse.quote(str(p.get("state") or "open"))
-        data = _api_json(f"https://api.github.com/repos/{owner}/{repo}/pulls?state={state}&per_page=20", headers=hdrs)
-        return [{"number": pr.get("number"), "title": pr.get("title"), "state": pr.get("state"), "url": pr.get("html_url")} for pr in data]
-    if action == "search_code":
-        q = urllib.parse.quote(str(p["query"]))
-        data = _api_json(f"https://api.github.com/search/code?q={q}&per_page=15", headers=hdrs)
-        return [{"path": it.get("path"), "repo": (it.get("repository") or {}).get("full_name"), "url": it.get("html_url")} for it in data.get("items") or []]
-    if action == "get_file":
-        path = urllib.parse.quote(str(p["path"]).lstrip("/"))
-        data = _api_json(f"https://api.github.com/repos/{owner}/{repo}/contents/{path}", headers=hdrs)
-        if data.get("encoding") == "base64" and data.get("content"):
-            content = base64.b64decode(data["content"]).decode("utf-8", "replace")
-            return {"path": data.get("path"), "sha": data.get("sha"), "content": content[:16000]}
-        return data
-    if action == "list_workflows":
-        data = _api_json(f"https://api.github.com/repos/{owner}/{repo}/actions/runs?per_page=10", headers=hdrs)
-        return [{"id": r.get("id"), "name": r.get("name"), "status": r.get("status"), "conclusion": r.get("conclusion"), "branch": r.get("head_branch"), "url": r.get("html_url")} for r in data.get("workflow_runs") or []]
-    raise ValueError(f"Unknown github action: {action}")
-
-
-def _google_refresh_if_needed(cfg: dict[str, str]) -> str:
-    token = cfg.get("access_token", "")
-    if cfg.get("refresh_token") and cfg.get("client_id") and cfg.get("client_secret") and not token:
-        form = urllib.parse.urlencode({
-            "client_id": cfg["client_id"],
-            "client_secret": cfg["client_secret"],
-            "refresh_token": cfg["refresh_token"],
-            "grant_type": "refresh_token",
-        }).encode("utf-8")
-        req = urllib.request.Request("https://oauth2.googleapis.com/token", data=form, method="POST")
-        with urllib.request.urlopen(req, timeout=15.0, context=_ssl_context()) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
-        token = str(data.get("access_token") or "")
-        if token:
-            _set_secret("google_workspace", "access_token", token)
-    return token
-
-
-def _run_google_workspace(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    hdrs = {"Authorization": f"Bearer {_google_refresh_if_needed(cfg)}"}
-    if action == "gmail_search":
-        q = urllib.parse.quote(str(p.get("query") or ""))
-        lim = min(int(p.get("limit") or 10), 25)
-        return _api_json(f"https://gmail.googleapis.com/gmail/v1/users/me/messages?q={q}&maxResults={lim}", headers=hdrs)
-    if action == "gmail_read":
-        mid = urllib.parse.quote(str(p["message_id"]))
-        return _api_json(f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{mid}?format=full", headers=hdrs)
-    if action == "gmail_draft":
-        raw_msg = f"To: {p['to']}\r\nSubject: {p['subject']}\r\n\r\n{p.get('body', '')}"
-        b64 = base64.urlsafe_b64encode(raw_msg.encode("utf-8")).decode("ascii")
-        return _api_json("https://gmail.googleapis.com/gmail/v1/users/me/drafts", method="POST", headers=hdrs, body={"message": {"raw": b64}})
-    if action in ("drive_search", "drive_list"):
-        q = str(p.get("query") or "trashed=false")
-        lim = min(int(p.get("limit") or 15), 50)
-        qs = urllib.parse.urlencode({"q": q, "pageSize": lim, "fields": "files(id,name,mimeType,modifiedTime,webViewLink)"})
-        return _api_json(f"https://www.googleapis.com/drive/v3/files?{qs}", headers=hdrs)
-    if action == "docs_read":
-        did = urllib.parse.quote(str(p["document_id"]))
-        return _api_json(f"https://docs.googleapis.com/v1/documents/{did}", headers=hdrs)
-    if action == "calendar_list":
-        cal = urllib.parse.quote(str(p.get("calendar_id") or "primary"))
-        qs = urllib.parse.urlencode({"maxResults": min(int(p.get("limit") or 15), 50), "singleEvents": "true", "orderBy": "startTime",
-                                     **({"timeMin": str(p["time_min"])} if p.get("time_min") else {})})
-        return _api_json(f"https://www.googleapis.com/calendar/v3/calendars/{cal}/events?{qs}", headers=hdrs)
-    if action == "calendar_create":
-        cal = urllib.parse.quote(str(p.get("calendar_id") or "primary"))
-        body = {"summary": p["summary"], "start": {"dateTime": p["start"]}, "end": {"dateTime": p["end"]}}
-        if p.get("description"):
-            body["description"] = p["description"]
-        return _api_json(f"https://www.googleapis.com/calendar/v3/calendars/{cal}/events", method="POST", headers=hdrs, body=body)
-    raise ValueError(f"Unknown google_workspace action: {action}")
-
-
-def _run_notion(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    hdrs = {"Authorization": f"Bearer {cfg['token']}", "Notion-Version": "2022-06-28"}
-    if action == "search":
-        return _api_json("https://api.notion.com/v1/search", method="POST", headers=hdrs, body={"query": p.get("query", ""), "page_size": min(int(p.get("limit") or 10), 25)})
-    if action == "get_page":
-        return _api_json(f"https://api.notion.com/v1/pages/{urllib.parse.quote(str(p['page_id']))}", headers=hdrs)
-    if action == "get_blocks":
-        return _api_json(f"https://api.notion.com/v1/blocks/{urllib.parse.quote(str(p['page_id']))}/children?page_size=50", headers=hdrs)
-    if action == "query_database":
-        body = {k: v for k, v in p.items() if k in ("filter", "sorts", "page_size")}
-        return _api_json(f"https://api.notion.com/v1/databases/{urllib.parse.quote(str(p['database_id']))}/query", method="POST", headers=hdrs, body=body)
-    if action == "create_page":
-        return _api_json("https://api.notion.com/v1/pages", method="POST", headers=hdrs, body=p)
-    raise ValueError(f"Unknown notion action: {action}")
-
-
-def _run_slack(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    hdrs = {"Authorization": f"Bearer {cfg['token']}"}
-    if action == "list_channels":
-        lim = min(int(p.get("limit") or 30), 100)
-        return _api_json(f"https://slack.com/api/conversations.list?limit={lim}&types=public_channel,private_channel", headers=hdrs)
-    if action == "channel_history":
-        ch = urllib.parse.quote(str(p["channel"]))
-        lim = min(int(p.get("limit") or 20), 50)
-        return _api_json(f"https://slack.com/api/conversations.history?channel={ch}&limit={lim}", headers=hdrs)
-    if action == "search_messages":
-        q = urllib.parse.quote(str(p["query"]))
-        return _api_json(f"https://slack.com/api/search.messages?query={q}&count=15", headers=hdrs)
-    if action == "post_message":
-        return _api_json("https://slack.com/api/chat.postMessage", method="POST", headers=hdrs, body={"channel": p["channel"], "text": p["text"]})
-    raise ValueError(f"Unknown slack action: {action}")
-
-
-def _run_linear(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    hdrs = {"Authorization": cfg["api_key"]}
-    def gql(query: str, variables: dict[str, Any] | None = None) -> Any:
-        return _api_json("https://api.linear.app/graphql", method="POST", headers=hdrs, body={"query": query, "variables": variables or {}})
-    if action == "list_teams":
-        return gql("{ teams { nodes { id name key } } }")
-    if action == "list_issues":
-        lim = min(int(p.get("limit") or 20), 50)
-        return gql("query($n:Int!){ issues(first:$n){ nodes { id identifier title state{name} priority url } } }", {"n": lim})
-    if action == "search_issues":
-        return gql("query($q:String!){ issueSearch(query:$q, first:15){ nodes { id identifier title state{name} url } } }", {"q": str(p["query"])})
-    if action == "create_issue":
-        return gql("mutation($t:String!,$d:String,$tid:String!){ issueCreate(input:{title:$t,description:$d,teamId:$tid}){ success issue{ id identifier url } } }",
-                   {"t": p["title"], "d": p.get("description", ""), "tid": p["team_id"]})
-    raise ValueError(f"Unknown linear action: {action}")
-
-
-def _run_jira(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    base = cfg["site_url"].rstrip("/")
-    cred = base64.b64encode(f"{cfg['email']}:{cfg['api_token']}".encode("utf-8")).decode("ascii")
-    hdrs = {"Authorization": f"Basic {cred}"}
-    if action == "search_issues":
-        jql = urllib.parse.quote(str(p.get("jql") or "ORDER BY updated DESC"))
-        lim = min(int(p.get("limit") or 15), 50)
-        return _api_json(f"{base}/rest/api/3/search/jql?jql={jql}&maxResults={lim}", headers=hdrs)
-    if action == "get_issue":
-        return _api_json(f"{base}/rest/api/3/issue/{urllib.parse.quote(str(p['issue_key']))}", headers=hdrs)
-    if action == "create_issue":
-        body = {"fields": {"project": {"key": p["project_key"]}, "summary": p["summary"], "issuetype": {"name": p.get("issue_type", "Task")}}}
-        return _api_json(f"{base}/rest/api/3/issue", method="POST", headers=hdrs, body=body)
-    if action == "add_comment":
-        adf = {"body": {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": str(p["body"])}]}]}}
-        return _api_json(f"{base}/rest/api/3/issue/{urllib.parse.quote(str(p['issue_key']))}/comment", method="POST", headers=hdrs, body=adf)
-    raise ValueError(f"Unknown jira action: {action}")
-
-
-def _run_vercel(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    hdrs = {"Authorization": f"Bearer {cfg['token']}"}
-    team_q = f"&teamId={urllib.parse.quote(cfg['team_id'])}" if cfg.get("team_id") else ""
-    if action == "list_projects":
-        return _api_json(f"https://api.vercel.com/v9/projects?limit=20{team_q}", headers=hdrs)
-    if action == "list_deployments":
-        proj_q = f"&projectId={urllib.parse.quote(str(p['project_id']))}" if p.get("project_id") else ""
-        return _api_json(f"https://api.vercel.com/v6/deployments?limit=15{proj_q}{team_q}", headers=hdrs)
-    if action == "get_deployment":
-        did = urllib.parse.quote(str(p["deployment_id"]))
-        return _api_json(f"https://api.vercel.com/v13/deployments/{did}?{team_q.lstrip('&')}", headers=hdrs)
-    if action == "deployment_events":
-        did = urllib.parse.quote(str(p["deployment_id"]))
-        return _api_json(f"https://api.vercel.com/v3/deployments/{did}/events?{team_q.lstrip('&')}", headers=hdrs)
-    raise ValueError(f"Unknown vercel action: {action}")
-
-
-def _run_supabase(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    base = cfg["project_url"].rstrip("/")
-    hdrs = {"apikey": cfg["api_key"], "Authorization": f"Bearer {cfg['api_key']}"}
-    if action == "query_table":
-        table = urllib.parse.quote(str(p["table"]))
-        select = urllib.parse.quote(str(p.get("select") or "*"))
-        lim = min(int(p.get("limit") or 50), 200)
-        extra = f"&{p['filter']}" if p.get("filter") else ""
-        return _api_json(f"{base}/rest/v1/{table}?select={select}&limit={lim}{extra}", headers=hdrs)
-    if action == "insert_row":
-        table = urllib.parse.quote(str(p["table"]))
-        return _api_json(f"{base}/rest/v1/{table}", method="POST", headers={**hdrs, "Prefer": "return=representation"}, body=p["row"])
-    if action == "rpc":
-        fn = urllib.parse.quote(str(p["function"]))
-        return _api_json(f"{base}/rest/v1/rpc/{fn}", method="POST", headers=hdrs, body=p.get("args") or {})
-    if action == "list_buckets":
-        return _api_json(f"{base}/storage/v1/bucket", headers=hdrs)
-    raise ValueError(f"Unknown supabase action: {action}")
-
-
-def _run_postgres(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    url = cfg["connection_url"]
-    read_only = str(cfg.get("read_only") or "true").lower() not in ("false", "0", "no")
-    if action == "list_tables":
-        return _pg_query(url, "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY 1,2 LIMIT 200;")
-    if action == "describe_table":
-        tbl = str(p["table"]).replace("'", "''")
-        return _pg_query(url, f"SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_name = '{tbl}' ORDER BY ordinal_position;")
-    if action == "query":
-        sql = str(p["sql"]).strip()
-        if read_only:
-            _assert_readonly_sql(sql)
-        return _pg_query(url, sql, max_rows=min(int(p.get("limit") or 200), 500), read_only=read_only)
-    raise ValueError(f"Unknown postgres action: {action}")
-
-
-def _run_shopify(cfg: dict[str, str], action: str, p: dict[str, Any]) -> Any:
-    domain = cfg["shop_domain"].strip().removeprefix("https://").removeprefix("http://").rstrip("/")
-    base = f"https://{domain}/admin/api/{SHOPIFY_API_VERSION}"
-    hdrs = {"X-Shopify-Access-Token": cfg["access_token"]}
-    if action == "shop_info":
-        return _api_json(f"{base}/shop.json", headers=hdrs)
-    if action == "list_products":
-        lim = min(int(p.get("limit") or 20), 50)
-        return _api_json(f"{base}/products.json?limit={lim}", headers=hdrs)
-    if action == "search_products":
-        title = urllib.parse.quote(str(p.get("title") or p.get("query") or ""))
-        return _api_json(f"{base}/products.json?title={title}&limit=20", headers=hdrs)
-    if action == "list_orders":
-        status = urllib.parse.quote(str(p.get("status") or "any"))
-        lim = min(int(p.get("limit") or 20), 50)
-        return _api_json(f"{base}/orders.json?status={status}&limit={lim}", headers=hdrs)
-    if action == "list_customers":
-        lim = min(int(p.get("limit") or 20), 50)
-        return _api_json(f"{base}/customers.json?limit={lim}", headers=hdrs)
-    if action == "inventory_levels":
-        ids = urllib.parse.quote(str(p.get("inventory_item_ids") or ""))
-        if not ids:
-            return _api_json(f"{base}/locations.json", headers=hdrs)
-        return _api_json(f"{base}/inventory_levels.json?inventory_item_ids={ids}", headers=hdrs)
-    raise ValueError(f"Unknown shopify action: {action}")
-
-
-_HANDLERS = {
-    "github": _run_github,
-    "google_workspace": _run_google_workspace,
-    "notion": _run_notion,
-    "slack": _run_slack,
-    "linear": _run_linear,
-    "jira": _run_jira,
-    "vercel": _run_vercel,
-    "supabase": _run_supabase,
-    "postgres": _run_postgres,
-    "shopify": _run_shopify,
-}
-
-
-def test_connector(cid: str) -> dict[str, Any]:
-    """Run a live read-only check against the connector and store the result."""
-    if cid not in CONNECTOR_SPECS:
-        raise ValueError(f"Unknown connector: {cid}")
-    cfg, configured = _resolved_config(cid)
-    if not configured:
-        return {"ok": False, "detail": "Missing required credentials."}
-    try:
-        if cid == "github":
-            me = _api_json("https://api.github.com/user", headers={"Authorization": f"Bearer {cfg['token']}"})
-            detail = f"Connected as @{me.get('login', 'github-user')}"
-        elif cid == "google_workspace":
-            me = _api_json("https://www.googleapis.com/oauth2/v2/userinfo", headers={"Authorization": f"Bearer {_google_refresh_if_needed(cfg)}"})
-            detail = f"Connected as {me.get('email', 'Google account')}"
-        elif cid == "notion":
-            me = _api_json("https://api.notion.com/v1/users/me", headers={"Authorization": f"Bearer {cfg['token']}", "Notion-Version": "2022-06-28"})
-            detail = f"Connected ({me.get('name') or 'Notion integration'})"
-        elif cid == "slack":
-            res = _api_json("https://slack.com/api/auth.test", headers={"Authorization": f"Bearer {cfg['token']}"})
-            if not res.get("ok"):
-                raise RuntimeError(res.get("error") or "Slack auth.test failed")
-            detail = f"Connected to {res.get('team', 'Slack')} as {res.get('user', 'bot')}"
-        elif cid == "linear":
-            res = _run_linear(cfg, "list_teams", {})
-            teams = (((res.get("data") or {}).get("teams") or {}).get("nodes") or [])
-            detail = f"Connected ({len(teams)} team{'s' if len(teams) != 1 else ''})"
-        elif cid == "jira":
-            base = cfg["site_url"].rstrip("/")
-            cred = base64.b64encode(f"{cfg['email']}:{cfg['api_token']}".encode("utf-8")).decode("ascii")
-            me = _api_json(f"{base}/rest/api/3/myself", headers={"Authorization": f"Basic {cred}"})
-            detail = f"Connected as {me.get('displayName') or cfg['email']}"
-        elif cid == "vercel":
-            me = _api_json("https://api.vercel.com/v2/user", headers={"Authorization": f"Bearer {cfg['token']}"})
-            detail = f"Connected as {(me.get('user') or {}).get('username', 'Vercel user')}"
-        elif cid == "supabase":
-            res = _run_supabase(cfg, "list_buckets", {})
-            count = len(res) if isinstance(res, list) else 0
-            detail = f"Connected ({count} storage bucket{'s' if count != 1 else ''})"
-        elif cid == "postgres":
-            res = _pg_query(cfg["connection_url"], "SELECT 1 AS ok;")
-            detail = f"Connected (SELECT 1 -> {res['rows'][0][0] if res['rows'] else 'ok'})"
-        elif cid == "shopify":
-            res = _run_shopify(cfg, "shop_info", {})
-            shop = res.get("shop") or {}
-            detail = f"Connected to {shop.get('name') or cfg['shop_domain']}"
-        else:
-            detail = "Connected"
-        result = {"ok": True, "detail": detail, "tested_at": int(time.time())}
-    except Exception as exc:
-        result = {"ok": False, "detail": f"{exc.__class__.__name__}: {exc}"[:300], "tested_at": int(time.time())}
-
-    with _LOCK:
+def get_status() -> dict[str, Any]:
+    with _STATE_LOCK:
         state = _read_state()
-        entry = state.get(cid) if isinstance(state.get(cid), dict) else {}
-        entry["last_test"] = result
-        state[cid] = entry
+        uid = _ensure_user_id(state)
+        key = _get_api_key()
+        configured = bool(key)
+        enabled = bool(state.get("enabled", True)) if configured else False
+        cached_apps = state.get("connected_apps")
+        if not isinstance(cached_apps, list):
+            cached_apps = []
+        return {
+            "provider": "composio",
+            "configured": configured,
+            "enabled": enabled,
+            "user_id": uid,
+            "has_key": configured,
+            "masked_key": _mask_secret(key),
+            "dashboard_url": COMPOSIO_DASHBOARD_URL,
+            "callback_url": DEFAULT_CALLBACK_URL,
+            "connected_apps": cached_apps,
+            "vault_backed": mobile_vault.is_mobile_vault_active(),
+        }
+
+
+def save_config(
+    api_key: str | None = None,
+    user_id: str | None = None,
+    enabled: bool | None = None,
+) -> dict[str, Any]:
+    with _STATE_LOCK:
+        state = _read_state()
+        state["provider"] = "composio"
+        if api_key is not None and api_key.strip():
+            _set_api_key(api_key.strip())
+        if user_id is not None and user_id.strip():
+            clean_uid = user_id.strip()[:120]
+            state["user_id"] = clean_uid
+        else:
+            _ensure_user_id(state)
+        has_key = bool(_get_api_key())
+        if enabled is not None:
+            state["enabled"] = bool(enabled) and has_key
+        elif has_key:
+            state["enabled"] = True
+        else:
+            state["enabled"] = False
         _write_state(state)
-    return result
+    return get_status()
 
 
-def call_connector(name: str, action: str, params: dict[str, Any] | None = None) -> str:
-    """Execute a connector action on behalf of the model and return a clean string result."""
-    cid = str(name or "").strip().lower()
-    act = str(action or "").strip()
-    if cid not in CONNECTOR_SPECS:
-        return f"connector: unknown connector '{cid}'. Available: {', '.join(CONNECTOR_SPECS)}"
-    state = _read_state().get(cid) or {}
-    cfg, configured = _resolved_config(cid)
-    if not configured:
-        return f"connector: '{cid}' is not configured yet. Ask the user to add credentials in Settings -> Connectors."
-    if not state.get("enabled", False):
-        return f"connector: '{cid}' is currently disabled. Ask the user to enable it in Settings -> Connectors."
-    if act not in CONNECTOR_SPECS[cid]["actions"]:
-        return f"connector: unknown action '{act}' for {cid}. Valid actions: {', '.join(CONNECTOR_SPECS[cid]['actions'])}"
+def disconnect_composio() -> dict[str, Any]:
+    with _STATE_LOCK:
+        _set_api_key("")
+        state = _read_state()
+        state["enabled"] = False
+        state["connected_apps"] = []
+        _write_state(state)
+    return get_status()
+
+
+def test_connection() -> dict[str, Any]:
+    status = get_status()
+    if not status["configured"]:
+        return {"ok": False, "detail": "Add your Composio API key first."}
     try:
-        out = _HANDLERS[cid](cfg, act, params if isinstance(params, dict) else {})
-        return _clip_json(out)
-    except Exception as exc:
-        return f"connector {cid}.{act} failed ({exc.__class__.__name__}: {exc})"
+        res = _composio_request("GET", "/api/v3/toolkits", query={"limit": 1})
+        items = res.get("items") if isinstance(res, dict) else None
+        count = len(items) if isinstance(items, list) else 0
+        accounts = list_connected_accounts()
+        active_n = sum(1 for a in accounts if a.get("active"))
+        return {
+            "ok": True,
+            "detail": f"Connected to Composio ({active_n} active app{'s' if active_n != 1 else ''}).",
+            "active_count": active_n,
+            "sample_toolkits": count,
+        }
+    except Exception as e:
+        return {"ok": False, "detail": str(e)}
+
+
+def _normalize_account(item: dict[str, Any]) -> dict[str, Any]:
+    tk = item.get("toolkit") if isinstance(item.get("toolkit"), dict) else {}
+    slug = str(tk.get("slug") or item.get("toolkit_slug") or "").strip().lower()
+    ac = item.get("auth_config") if isinstance(item.get("auth_config"), dict) else {}
+    st = str(item.get("status") or "").upper()
+    return {
+        "id": str(item.get("id") or ""),
+        "toolkit_slug": slug,
+        "status": st,
+        "active": st == "ACTIVE",
+        "auth_scheme": str(ac.get("auth_scheme") or item.get("authScheme") or ""),
+        "auth_config_id": str(ac.get("id") or ""),
+        "is_composio_managed": bool(ac.get("is_composio_managed", False)),
+        "user_id": str(item.get("user_id") or ""),
+        "alias": str(item.get("alias") or ""),
+    }
+
+
+def _cache_connected_apps(accounts: list[dict[str, Any]]) -> None:
+    active = []
+    seen = set()
+    for a in accounts:
+        slug = a.get("toolkit_slug") or ""
+        if a.get("active") and slug and slug not in seen:
+            seen.add(slug)
+            active.append({"slug": slug, "account_id": a.get("id") or ""})
+    with _STATE_LOCK:
+        state = _read_state()
+        state["connected_apps"] = active
+        _write_state(state)
+
+
+def list_connected_accounts() -> list[dict[str, Any]]:
+    status = get_status()
+    if not status["configured"]:
+        return []
+    res = _composio_request(
+        "GET",
+        "/api/v3/connected_accounts",
+        query={"user_ids": status["user_id"], "limit": 100},
+    )
+    raw_items = res.get("items") if isinstance(res, dict) else []
+    if not isinstance(raw_items, list):
+        raw_items = []
+    accounts = [_normalize_account(i) for i in raw_items if isinstance(i, dict)]
+    _cache_connected_apps(accounts)
+    return accounts
+
+
+def _normalize_toolkit(item: dict[str, Any], account_by_slug: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    slug = str(item.get("slug") or "").strip().lower()
+    meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+    logo = str(meta.get("logo") or item.get("logo") or "").strip()
+    desc = str(meta.get("description") or item.get("description") or "").strip()
+    cats_raw = meta.get("categories") or item.get("categories") or []
+    cats: list[str] = []
+    if isinstance(cats_raw, list):
+        for c in cats_raw:
+            if isinstance(c, dict) and c.get("name"):
+                cats.append(str(c["name"]))
+            elif isinstance(c, str) and c.strip():
+                cats.append(c.strip())
+    acc = account_by_slug.get(slug)
+    return {
+        "slug": slug,
+        "name": str(item.get("name") or slug.title()),
+        "logo": logo,
+        "description": desc,
+        "categories": cats[:3],
+        "auth_schemes": item.get("auth_schemes") or [],
+        "composio_managed": bool(item.get("composio_managed_auth_schemes")),
+        "no_auth": bool(item.get("no_auth", False)),
+        "connected": bool(acc and acc.get("active")),
+        "connection_status": acc.get("status", "") if acc else "",
+        "connected_account_id": acc.get("id", "") if acc else "",
+    }
+
+
+def list_toolkits(search: str = "", limit: int = 48, category: str = "") -> dict[str, Any]:
+    status = get_status()
+    if not status["configured"]:
+        return {"configured": False, "toolkits": [], "accounts": []}
+
+    accounts = list_connected_accounts()
+    account_by_slug: dict[str, dict[str, Any]] = {}
+    for acc in accounts:
+        slug = acc["toolkit_slug"]
+        if not slug:
+            continue
+        # Prefer ACTIVE account over INITIALIZING/EXPIRED
+        if slug not in account_by_slug or acc["active"]:
+            account_by_slug[slug] = acc
+
+    query: dict[str, Any] = {
+        "sort_by": "usage",
+        "limit": max(1, min(int(limit or 48), 100)),
+    }
+    if search.strip():
+        query["search"] = search.strip()
+    if category.strip():
+        query["category"] = category.strip()
+
+    res = _composio_request("GET", "/api/v3/toolkits", query=query)
+    raw_items = res.get("items") if isinstance(res, dict) else []
+    if not isinstance(raw_items, list):
+        raw_items = []
+
+    toolkits = [_normalize_toolkit(it, account_by_slug) for it in raw_items if isinstance(it, dict)]
+
+    # Ensure any connected app not in the top page is still surfaced when browsing without search
+    if not search.strip():
+        present = {t["slug"] for t in toolkits}
+        missing_connected = [s for s, a in account_by_slug.items() if a.get("active") and s not in present]
+        for slug in missing_connected[:10]:
+            try:
+                single = _composio_request("GET", f"/api/v3/toolkits/{urllib.parse.quote(slug)}")
+                if isinstance(single, dict) and single.get("slug"):
+                    toolkits.insert(0, _normalize_toolkit(single, account_by_slug))
+            except Exception:
+                toolkits.insert(0, {
+                    "slug": slug,
+                    "name": slug.replace("_", " ").title(),
+                    "logo": "",
+                    "description": "Connected via Composio",
+                    "categories": [],
+                    "auth_schemes": [],
+                    "composio_managed": True,
+                    "no_auth": False,
+                    "connected": True,
+                    "connection_status": "ACTIVE",
+                    "connected_account_id": account_by_slug[slug].get("id", ""),
+                })
+
+    return {
+        "configured": True,
+        "user_id": status["user_id"],
+        "toolkits": toolkits,
+        "accounts": accounts,
+    }
+
+
+def _find_or_create_auth_config(toolkit_slug: str) -> str:
+    slug = _sanitize_slug(toolkit_slug)
+    existing = _composio_request(
+        "GET",
+        "/api/v3/auth_configs",
+        query={"toolkit_slug": slug, "limit": 20},
+    )
+    items = existing.get("items") if isinstance(existing, dict) else []
+    if isinstance(items, list):
+        # Prefer enabled Composio-managed auth config first, then any enabled config
+        enabled_items = [
+            it for it in items
+            if isinstance(it, dict) and it.get("id") and str(it.get("status", "ENABLED")).upper() != "DISABLED"
+        ]
+        for it in enabled_items:
+            if it.get("is_composio_managed"):
+                return str(it["id"])
+        if enabled_items:
+            return str(enabled_items[0]["id"])
+
+    # Auto-create a Composio-managed default auth config
+    created = _composio_request(
+        "POST",
+        "/api/v3.1/auth_configs",
+        body={
+            "toolkit": {"slug": slug},
+            "auth_config": {
+                "type": "use_composio_managed_auth",
+                "name": f"FreeDroid {slug}",
+            },
+        },
+    )
+    ac = created.get("auth_config") if isinstance(created, dict) else None
+    ac_id = (ac.get("id") if isinstance(ac, dict) else None) or (created.get("id") if isinstance(created, dict) else None)
+    if not ac_id:
+        raise RuntimeError(f"Composio did not return an auth_config ID for {slug}.")
+    return str(ac_id)
+
+
+def create_connect_link(toolkit_slug: str, callback_url: str = "") -> dict[str, Any]:
+    status = get_status()
+    if not status["configured"]:
+        raise ValueError("Composio API key is not configured.")
+    slug = _sanitize_slug(toolkit_slug)
+    ac_id = _find_or_create_auth_config(slug)
+    cb = (callback_url or f"{DEFAULT_CALLBACK_URL}&toolkit={urllib.parse.quote(slug)}").strip()
+
+    res = _composio_request(
+        "POST",
+        "/api/v3/connected_accounts/link",
+        body={
+            "auth_config_id": ac_id,
+            "user_id": status["user_id"],
+            "callback_url": cb,
+        },
+    )
+    redirect_url = str(res.get("redirect_url") or res.get("redirectUrl") or "").strip()
+    if not redirect_url:
+        raise RuntimeError(f"Composio did not return a redirect_url for {slug}.")
+    return {
+        "toolkit_slug": slug,
+        "auth_config_id": ac_id,
+        "redirect_url": redirect_url,
+        "connected_account_id": str(res.get("connected_account_id") or ""),
+        "expires_at": str(res.get("expires_at") or ""),
+    }
+
+
+def disconnect_account(connected_account_id: str) -> dict[str, Any]:
+    acc_id = (connected_account_id or "").strip()
+    if not acc_id or not re.match(r"^[a-zA-Z0-9_-]{3,120}$", acc_id):
+        raise ValueError("Invalid connected_account_id.")
+    _composio_request("DELETE", f"/api/v3/connected_accounts/{urllib.parse.quote(acc_id)}")
+    accounts = list_connected_accounts()
+    return {"disconnected": acc_id, "accounts": accounts}
+
+
+def search_tools(toolkit_slug: str = "", search: str = "", limit: int = 20) -> list[dict[str, Any]]:
+    query: dict[str, Any] = {
+        "toolkit_versions": "latest",
+        "limit": max(1, min(int(limit or 20), 50)),
+    }
+    if toolkit_slug.strip():
+        query["toolkit_slug"] = _sanitize_slug(toolkit_slug)
+    if search.strip():
+        query["search"] = search.strip()
+    res = _composio_request("GET", "/api/v3/tools", query=query)
+    items = res.get("items") if isinstance(res, dict) else []
+    if not isinstance(items, list):
+        items = []
+    out: list[dict[str, Any]] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        params = it.get("input_parameters") if isinstance(it.get("input_parameters"), dict) else {}
+        req_fields = params.get("required") if isinstance(params.get("required"), list) else []
+        tk = it.get("toolkit") if isinstance(it.get("toolkit"), dict) else {}
+        out.append({
+            "slug": str(it.get("slug") or ""),
+            "name": str(it.get("name") or ""),
+            "toolkit": str(tk.get("slug") or it.get("toolkit_slug") or "").lower(),
+            "description": str(it.get("description") or "")[:240],
+            "required_params": req_fields,
+        })
+    return out
+
+
+def get_tool_schema(tool_slug: str) -> dict[str, Any]:
+    slug = (tool_slug or "").strip()
+    if not slug or not re.match(r"^[a-zA-Z0-9_-]{2,140}$", slug):
+        raise ValueError(f"Invalid tool_slug: {tool_slug!r}")
+    res = _composio_request("GET", f"/api/v3/tools/{urllib.parse.quote(slug)}")
+    if not isinstance(res, dict):
+        raise RuntimeError(f"Unexpected response for tool {slug}")
+    return {
+        "slug": str(res.get("slug") or slug),
+        "name": str(res.get("name") or ""),
+        "description": str(res.get("description") or ""),
+        "input_parameters": res.get("input_parameters") or {},
+    }
+
+
+def execute_tool(
+    tool_slug: str,
+    arguments: dict[str, Any] | None = None,
+    connected_account_id: str = "",
+) -> dict[str, Any]:
+    status = get_status()
+    if not status["configured"]:
+        raise ValueError("Composio API key is not configured.")
+    if not status["enabled"]:
+        raise ValueError("Composio connectors are currently disabled in Settings → Connectors.")
+    slug = (tool_slug or "").strip()
+    if not slug or not re.match(r"^[a-zA-Z0-9_-]{2,140}$", slug):
+        raise ValueError(f"Invalid tool_slug: {tool_slug!r}")
+
+    body: dict[str, Any] = {
+        "user_id": status["user_id"],
+        "version": "latest",
+        "arguments": arguments if isinstance(arguments, dict) else {},
+    }
+    if connected_account_id.strip():
+        body["connected_account_id"] = connected_account_id.strip()
+
+    res = _composio_request("POST", f"/api/v3.1/tools/execute/{urllib.parse.quote(slug)}", body=body)
+    return res if isinstance(res, dict) else {"data": res}
+
+
+def call_composio(
+    action: str,
+    toolkit_slug: str = "",
+    tool_slug: str = "",
+    search: str = "",
+    arguments: dict[str, Any] | None = None,
+    connected_account_id: str = "",
+    limit: int = 20,
+) -> str:
+    """Unified entry point invoked by the AI agent's `composio` tool."""
+    act = (action or "").strip().lower()
+    status = get_status()
+    if not status["configured"]:
+        return "Composio is not configured yet. Ask the user to add their Composio API key in Settings → Connectors."
+    if not status["enabled"]:
+        return "Composio connectors are disabled. Ask the user to enable Composio in Settings → Connectors."
+
+    try:
+        if act == "list_connected":
+            accounts = list_connected_accounts()
+            active = [a for a in accounts if a.get("active")]
+            return _truncate(json.dumps({"user_id": status["user_id"], "active_connections": active}, indent=2))
+        if act == "search_tools":
+            tools = search_tools(toolkit_slug=toolkit_slug, search=search, limit=limit)
+            return _truncate(json.dumps({"tools": tools}, indent=2))
+        if act == "get_tool":
+            if not tool_slug.strip():
+                return "Error: `tool_slug` is required for action `get_tool`."
+            schema = get_tool_schema(tool_slug)
+            return _truncate(json.dumps(schema, indent=2))
+        if act == "execute":
+            if not tool_slug.strip():
+                return "Error: `tool_slug` is required for action `execute`."
+            result = execute_tool(tool_slug, arguments=arguments, connected_account_id=connected_account_id)
+            return _truncate(json.dumps(result, indent=2))
+        if act == "connect_link":
+            if not toolkit_slug.strip():
+                return "Error: `toolkit_slug` is required for action `connect_link`."
+            link = create_connect_link(toolkit_slug)
+            return _truncate(json.dumps(link, indent=2))
+        return (
+            f"Unknown composio action: {action!r}. "
+            "Use one of: list_connected, search_tools, get_tool, execute, connect_link."
+        )
+    except Exception as e:
+        return f"Composio error ({act}): {e}"
+
+
+def context_block() -> str:
+    """Fast, offline-safe system prompt block describing Composio availability."""
+    status = get_status()
+    if not status["configured"] or not status["enabled"]:
+        return ""
+    apps = status.get("connected_apps") or []
+    app_names = [str(a.get("slug")) for a in apps if isinstance(a, dict) and a.get("slug")]
+    lines = [
+        "<connectors>",
+        "Composio is configured and enabled. Use the `composio` tool to interact with external apps via OAuth:",
+        "- `list_connected`: inspect active OAuth connections",
+        "- `search_tools`: find tool slugs for a toolkit (e.g. toolkit_slug='github' or 'gmail')",
+        "- `get_tool`: inspect a tool's exact input schema before calling",
+        "- `execute`: run a tool slug with structured `arguments`",
+        "- `connect_link`: generate an official OAuth Connect Link if the user wants to connect a new app",
+    ]
+    if app_names:
+        lines.append(f"Currently connected apps: {', '.join(app_names)}")
+    else:
+        lines.append("No apps connected yet — call `list_connected` to refresh or `connect_link` to help the user connect one.")
+    lines.append("</connectors>")
+    return "\n".join(lines)
